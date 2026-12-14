@@ -82,39 +82,39 @@ Passwords are encrypted in the database and never returned by the API.
 ## Verification
 
 Verification logs in to **your platform** with each account's stored email and
-password, using a real browser (Chromium via Playwright). An account is
-verified only when login reaches the main page, confirmed two ways at once:
+password, using a real browser (Chromium via Playwright), and verifies an
+account only when login reaches the home page.
 
-1. a session cookie or token is set, and
-2. the main page shows a known element or text.
+The platform uses a multi-step login (`STRAW_VERIFY_FLOW=password_login`):
 
-If either is missing, the account is marked `failed` with the reason, and can
-be retried later (per account, or with `include_failed` on a run). Every attempt
-is recorded with its outcome and how long it took.
+1. **Welcome back** — enter the email/username, click **Continue**.
+2. **Enter your login code** — click **Log in with a password** (the code isn't used).
+3. **Log in with a password** — enter the password, click **Log in**.
+
+Success is then confirmed on the home page by every signal you configure: the
+session cookie/token, the URL, the header's **home icon** and **account icon**,
+and optionally that the account's own username is shown (so a login that lands
+on the wrong profile is rejected). A `simple` one-page flow is also supported.
+
+If any signal is missing, the account is marked `failed` with the reason, and
+can be retried. Every attempt is recorded with its outcome and how long it took.
 
 ### Wiring it to your platform
 
-Set these before starting the server (see `.env.example`). Until
-`STRAW_VERIFY_LOGIN_URL` is set, the verification endpoints return `503`.
+Set these before starting the server (see `.env.example` for the full list).
+Until `STRAW_VERIFY_LOGIN_URL` is set, the verification endpoints return `503`.
 
 | Variable | Purpose |
 |---|---|
-| `STRAW_VERIFY_LOGIN_URL` | The login page URL |
-| `STRAW_VERIFY_EMAIL_SELECTOR` / `STRAW_VERIFY_PASSWORD_SELECTOR` | CSS selectors for the form fields (sensible defaults provided) |
-| `STRAW_VERIFY_SUBMIT_SELECTOR` | CSS selector for the submit button |
-| `STRAW_VERIFY_SUCCESS_COOKIE` | Name (or part) of the session cookie/token set on success |
-| `STRAW_VERIFY_SUCCESS_SELECTOR` / `STRAW_VERIFY_SUCCESS_TEXT` | An element and/or text only the main page shows |
-| `STRAW_VERIFY_SUCCESS_URL_CONTAINS` | Optional: the URL after login contains this |
-| `STRAW_VERIFY_HEADLESS` | `false` to watch the browser (default `true`) |
-| `STRAW_VERIFY_TIMEOUT_MS` | Per-step timeout (default 20000) |
-| `STRAW_VERIFY_BROWSER_PATH` | Chromium executable path, if Playwright can't find it |
-
-### Example
-
-```bash
-curl -H "X-Admin-Token: change-me" -F "file=@accounts.csv" "localhost:8000/api/accounts/uploads?wait=true"
-# {"id":1,"status":"completed","total_rows":10,"accepted_count":10,"duplicate_count":0,"invalid_count":0,"rejections":[],...}
-```
+| `STRAW_VERIFY_LOGIN_URL` | The login page URL (platform still in development) |
+| `STRAW_VERIFY_FLOW` | `password_login` (default) or `simple` |
+| `STRAW_VERIFY_CONTINUE_LABEL` / `STRAW_VERIFY_USE_PASSWORD_LABEL` / `STRAW_VERIFY_LOGIN_LABEL` | Button/link text at each step (defaults match the described flow) |
+| `STRAW_VERIFY_EMAIL_SELECTOR` / `STRAW_VERIFY_PASSWORD_SELECTOR` | CSS selectors for the form fields |
+| `STRAW_VERIFY_SUCCESS_COOKIE` | Name (not value) of the session cookie/token |
+| `STRAW_VERIFY_SUCCESS_URL_CONTAINS` | Part of the home-page URL (e.g. `/home`) |
+| `STRAW_VERIFY_HOME_ICON_SELECTOR` / `STRAW_VERIFY_ACCOUNT_ICON_SELECTOR` | CSS selectors for the header home and account icons |
+| `STRAW_VERIFY_CONFIRM_USERNAME` | `true` to require the account's username on the page |
+| `STRAW_VERIFY_HEADLESS` / `STRAW_VERIFY_TIMEOUT_MS` / `STRAW_VERIFY_BROWSER_PATH` | Browser options |
 
 ## CSV format
 
