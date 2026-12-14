@@ -136,3 +136,72 @@ class StartVerification(BaseModel):
         default=False, description="Also retry accounts that previously failed verification"
     )
     limit: int | None = Field(default=None, ge=1, description="Verify at most this many accounts")
+
+
+# ---- configuration -------------------------------------------------------
+class ConfigOut(BaseModel):
+    auth_url: str
+    work_url: str
+
+
+class ConfigUpdate(BaseModel):
+    auth_url: str | None = None
+    work_url: str | None = None
+
+
+# ---- works ---------------------------------------------------------------
+from straw.models import WorkKind, WorkScanStatus  # noqa: E402
+
+
+class SpeakerOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    profile_url: str
+    name: str | None
+    created_at: UTCDateTime
+
+
+class WorkItemOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    speaker_id: int
+    ref_number: int
+    url: str
+    title: str
+    kind: WorkKind
+    parent_id: int | None
+    position: int
+    created_at: UTCDateTime
+
+
+class WorkList(BaseModel):
+    total: int
+    limit: int
+    offset: int
+    items: list[WorkItemOut]
+
+
+class WorkScanOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    speaker_id: int | None
+    account_id: int | None
+    work_url: str
+    status: WorkScanStatus
+    items_found: int
+    items_new: int
+    album_count: int
+    track_count: int
+    episode_count: int
+    error: str | None
+    created_at: UTCDateTime
+    completed_at: OptUTCDateTime
+
+
+class StartScan(BaseModel):
+    work_url: str | None = Field(
+        default=None, description="Override the configured work URL for this run"
+    )

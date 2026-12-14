@@ -116,6 +116,41 @@ Until `STRAW_VERIFY_LOGIN_URL` is set, the verification endpoints return `503`.
 | `STRAW_VERIFY_CONFIRM_USERNAME` | `true` to require the account's username on the page |
 | `STRAW_VERIFY_HEADLESS` / `STRAW_VERIFY_TIMEOUT_MS` / `STRAW_VERIFY_BROWSER_PATH` | Browser options |
 
+## Configuration page
+
+Runtime settings live in the database and are edited from the dashboard's
+configuration page, so they can change without redeploying:
+
+| Key | Purpose |
+|---|---|
+| `auth_url` | The platform login URL (falls back to `STRAW_VERIFY_LOGIN_URL`) |
+| `work_url` | The speaker profile the worker lists |
+
+`GET /api/config` returns them; `PUT /api/config` (admin) updates them. More
+settings can be added here later.
+
+## Worker (listing a speaker's works)
+
+The worker logs in with one **verified** account (the earliest verified), opens
+the **work URL** (a speaker's profile), and lists every work on it — albums,
+tracks/singles and episodes — using a real browser. For each album it also opens
+the album and lists the tracks inside, linking each track to its album. Every
+work is saved with its URL and a **per-speaker reference number** so it can be
+cited later; a re-scan matches by URL, keeps existing numbers, and adds only new
+items.
+
+| Method | Path | What it does |
+|---|---|---|
+| POST | `/api/works/scan` | Run the worker in the background. Body: `{"work_url": null}` to override the configured URL. 409 if no verified account, 422 if no work URL, 503 if login isn't configured |
+| GET | `/api/works/scans` / `/api/works/scans/{id}` | Scan runs and their counts |
+| GET | `/api/works` | Saved works; filter by `speaker_id`, `kind` (album/track/episode); page with `limit`, `offset` |
+| GET | `/api/works/{id}` | One work |
+| GET | `/api/works/speakers` / `/api/works/speakers/{id}` | Speakers scanned |
+
+Each work carries `ref_number` (per speaker), `kind`, `url`, and `parent_id`
+(set for a track found inside an album). The page selectors are configurable
+(`STRAW_WORK_*`) and tuned once the real profile URL is available.
+
 ## CSV format
 
 ```csv

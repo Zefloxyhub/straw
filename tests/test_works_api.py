@@ -1,0 +1,127 @@
+"""Config page and worker endpoints, with a mock worker injected."""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from straw.models import WorkKind
+from straw.worker import MockWorker, ScrapedItem
+from tests.conftest import ADMIN_TOKEN
+
+PROFILE = "https://zest.test/speaker/zesttest"
+
+
+def _items():
+    return [
+        ScrapedItem(WorkKind.ALBUM, f"{PROFILE}/album/a1", "Album One"),
+        ScrapedItem(WorkKind.TRACK, f"{PROFILE}/track/s1", "Single One"),
+        ScrapedItem(WorkKind.EPISODE, f"{PROFILE}/episode/e1", "Episode One"),
+        ScrapedItem(WorkKind.TRACK, f"{PROFILE}/track/a1t1", "A1T1", parent_url=f"{PROFILE}/album/a1"),
+    ]
+
+
+@pytest.fixture
+def client(app, mock_verifier):
+    app.state.make_verifier = lambda: mock_verifier
+    app.state.make_worker = lambda: MockWorker(_items())
+    c = TestClient(app)
+    c.headers["X-Admin-Token"] = ADMIN_TOKEN
+    return c
+
+
+def _verify_an_account(client):
+    aid = client.post("/api/accounts", json={"email": "r@gmail.com", "password": "correct-password"}).json()["id"]
+    client.post(f"/api/accounts/{aid}/verify")
+
+
+# ---- config page ----------------------------------------------------------
+
+def test_config_defaults_then_update(client):
+    assert client.get("/api/config").json() == {"auth_url": "", "work_url": ""}
+    r = client.put("/api/config", json={"work_url": PROFILE, "auth_url": "https://zest.test/login"})
+    assert r.status_code == 200
+    assert r.json() == {"auth_url": "https://zest.test/login", "work_url": PROFILE}
+    # Persisted across requests.
+    assert client.get("/api/config").json()["work_url"] == PROFILE
+
+
+def test_config_requires_admin(anon_client):
+    assert anon_client.get("/api/config").status_code == 401
+    assert anon_client.put("/api/config", json={"work_url": "x"}).status_code == 401
+
+
+# ---- running the worker ---------------------------------------------------
+
+def test_scan_needs_work_url(client):
+    _verify_an_account(client)
+    assert client.post("/api/works/scan").status_code == 422  # no work_url configured
+
+
+def test_scan_needs_verified_account(client):
+    client.put("/api/config", json={"work_url": PROFILE})
+    assert client.post("/api/works/scan").status_code == 409  # no verified account
+
+
+def test_scan_lists_works_under_correct_tags(client):
+    _verify_an_account(client)
+    client.put("/api/config", json={"work_url": PROFILE})
+
+    r = client.post("/api/works/scan")
+    assert r.status_code == 202
+    scan_id = r.json()["id"]
+
+    scan = client.get(f"/api/works/scans/{scan_id}").json()
+    assert scan["status"] == "completed"
+    assert scan["items_found"] == 4 and scan["items_new"] == 4
+    assert scan["album_count"] == 1 and scan["episode_count"] == 1 and scan["track_count"] == 2
+
+    works = client.get("/api/works").json()
+    assert works["total"] == 4
+    # every work has a URL and a per-speaker reference number
+    assert all(w["url"] and w["ref_number"] >= 1 for w in works["items"])
+
+    albums = client.get("/api/works", params={"kind": "album"}).json()
+    assert albums["total"] == 1
+    episodes = client.get("/api/works", params={"kind": "episode"}).json()
+    assert episodes["total"] == 1
+    tracks = client.get("/api/works", params={"kind": "track"}).json()
+    assert tracks["total"] == 2
+
+
+def test_scan_override_work_url(client):
+    _verify_an_account(client)
+    other = "https://zest.test/speaker/other"
+    r = client.post("/api/works/scan", json={"work_url": other})
+    assert r.status_code == 202
+    assert client.get(f"/api/works/scans/{r.json()['id']}").json()["work_url"] == other
+
+
+def test_speakers_and_work_detail(client):
+    _verify_an_account(client)
+    client.put("/api/config", json={"work_url": PROFILE})
+    client.post("/api/works/scan")
+
+    speakers = client.get("/api/works/speakers").json()
+    assert len(speakers) == 1 and speakers[0]["profile_url"] == PROFILE
+
+    works = client.get("/api/works", params={"speaker_id": speakers[0]["id"]}).json()
+    w0 = works["items"][0]
+    detail = client.get(f"/api/works/{w0['id']}").json()
+    assert detail["url"] == w0["url"]
+    assert client.get("/api/works/9999").status_code == 404
+    assert client.get("/api/works/scans/9999").status_code == 404
+
+
+def test_rescan_adds_only_new(client):
+    _verify_an_account(client)
+    client.put("/api/config", json={"work_url": PROFILE})
+    client.post("/api/works/scan")
+    r2 = client.post("/api/works/scan")
+    scan2 = client.get(f"/api/works/scans/{r2.json()['id']}").json()
+    assert scan2["items_found"] == 4 and scan2["items_new"] == 0
+    assert client.get("/api/works").json()["total"] == 4
+
+
+def test_worker_endpoints_require_admin(anon_client):
+    assert anon_client.post("/api/works/scan").status_code == 401
+    assert anon_client.get("/api/works").status_code == 401
+    assert anon_client.get("/api/works/scans").status_code == 401

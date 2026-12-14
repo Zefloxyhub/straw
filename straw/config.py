@@ -36,6 +36,15 @@ class Settings:
     verify_headless: bool = True
     verify_timeout_ms: int = 20000
     verify_browser_path: str = ""
+    # Worker: reading a speaker's profile (selectors tuned once the URL is live).
+    work_url: str = ""
+    work_album_selector: str = ""
+    work_track_selector: str = ""
+    work_episode_selector: str = ""
+    work_title_selector: str = ""
+    work_album_track_selector: str = ""
+    work_drill_down_albums: bool = True
+    work_loaded_selector: str = ""
 
 
 def _require(name: str) -> str:
@@ -79,6 +88,14 @@ def get_settings() -> Settings:
         verify_headless=os.environ.get("STRAW_VERIFY_HEADLESS", "true").lower() != "false",
         verify_timeout_ms=int(os.environ.get("STRAW_VERIFY_TIMEOUT_MS", 20000)),
         verify_browser_path=os.environ.get("STRAW_VERIFY_BROWSER_PATH", "").strip(),
+        work_url=os.environ.get("STRAW_WORK_URL", "").strip(),
+        work_album_selector=os.environ.get("STRAW_WORK_ALBUM_SELECTOR", "").strip(),
+        work_track_selector=os.environ.get("STRAW_WORK_TRACK_SELECTOR", "").strip(),
+        work_episode_selector=os.environ.get("STRAW_WORK_EPISODE_SELECTOR", "").strip(),
+        work_title_selector=os.environ.get("STRAW_WORK_TITLE_SELECTOR", "").strip(),
+        work_album_track_selector=os.environ.get("STRAW_WORK_ALBUM_TRACK_SELECTOR", "").strip(),
+        work_drill_down_albums=os.environ.get("STRAW_WORK_DRILL_DOWN_ALBUMS", "true").lower() != "false",
+        work_loaded_selector=os.environ.get("STRAW_WORK_LOADED_SELECTOR", "").strip(),
     )
 
 
@@ -104,4 +121,18 @@ def platform_config(settings: "Settings") -> "PlatformConfig":
         headless=settings.verify_headless,
         timeout_ms=settings.verify_timeout_ms,
         executable_path=settings.verify_browser_path,
+    )
+
+
+def scrape_config(settings: "Settings") -> "ScrapeConfig":
+    from straw.worker import ScrapeConfig
+
+    return ScrapeConfig(
+        album_selector=settings.work_album_selector,
+        track_selector=settings.work_track_selector,
+        episode_selector=settings.work_episode_selector,
+        title_selector=settings.work_title_selector,
+        drill_down_albums=settings.work_drill_down_albums,
+        album_track_selector=settings.work_album_track_selector,
+        loaded_selector=settings.work_loaded_selector,
     )

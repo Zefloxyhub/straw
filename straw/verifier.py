@@ -167,10 +167,7 @@ class PlaywrightVerifier(_SimpleBatchMixin):
         try:
             page = context.new_page()
             page.set_default_timeout(cfg.timeout_ms)
-            if cfg.flow == "password_login":
-                self._flow_password_login(page, email, password)
-            else:
-                self._flow_simple(page, email, password)
+            perform_login(page, cfg, email, password)
 
             missing = _success_signals_missing(page, context, cfg, email)
             if missing:
@@ -181,38 +178,48 @@ class PlaywrightVerifier(_SimpleBatchMixin):
         finally:
             context.close()
 
-    # ---- flows -----------------------------------------------------------
-    def _flow_simple(self, page, email: str, password: str) -> None:
-        cfg = self.config
-        page.goto(cfg.login_url, wait_until="domcontentloaded")
-        page.fill(cfg.email_selector, email)
-        page.fill(cfg.password_selector, password)
-        try:
-            page.click(cfg.submit_selector)
-        except Exception:
-            page.keyboard.press("Enter")
-        _settle(page)
 
-    def _flow_password_login(self, page, email: str, password: str) -> None:
-        cfg = self.config
-        # Step 1: Welcome back — enter email/username, click Continue.
-        page.goto(cfg.login_url, wait_until="domcontentloaded")
-        page.fill(cfg.email_selector, email)
-        _click_label(page, cfg.continue_label)
-        _settle(page)
-        # Step 2: login-code page — switch to password login.
-        _click_label(page, cfg.use_password_label)
-        _settle(page)
-        # Step 3: password page — email is usually prefilled; set it if not.
-        try:
-            field = page.locator(cfg.email_selector).first
-            if field.count() and not field.input_value():
-                field.fill(email)
-        except Exception:
-            pass
-        page.fill(cfg.password_selector, password)
-        _click_label(page, cfg.login_label)
-        _settle(page)
+def perform_login(page, cfg: PlatformConfig, email: str, password: str) -> None:
+    """Drive the login form(s) for the configured flow. Raises on a missing step.
+
+    Shared by the verifier and the worker: both need a logged-in page.
+    """
+    if cfg.flow == "password_login":
+        _flow_password_login(page, cfg, email, password)
+    else:
+        _flow_simple(page, cfg, email, password)
+
+
+def _flow_simple(page, cfg: PlatformConfig, email: str, password: str) -> None:
+    page.goto(cfg.login_url, wait_until="domcontentloaded")
+    page.fill(cfg.email_selector, email)
+    page.fill(cfg.password_selector, password)
+    try:
+        page.click(cfg.submit_selector)
+    except Exception:
+        page.keyboard.press("Enter")
+    _settle(page)
+
+
+def _flow_password_login(page, cfg: PlatformConfig, email: str, password: str) -> None:
+    # Step 1: Welcome back — enter email/username, click Continue.
+    page.goto(cfg.login_url, wait_until="domcontentloaded")
+    page.fill(cfg.email_selector, email)
+    _click_label(page, cfg.continue_label)
+    _settle(page)
+    # Step 2: login-code page — switch to password login.
+    _click_label(page, cfg.use_password_label)
+    _settle(page)
+    # Step 3: password page — email is usually prefilled; set it if not.
+    try:
+        field = page.locator(cfg.email_selector).first
+        if field.count() and not field.input_value():
+            field.fill(email)
+    except Exception:
+        pass
+    page.fill(cfg.password_selector, password)
+    _click_label(page, cfg.login_label)
+    _settle(page)
 
 
 def _settle(page) -> None:

@@ -16,7 +16,7 @@ from __future__ import annotations
 import enum
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, Enum, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy import DateTime, Enum, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from straw.db import Base
@@ -195,3 +195,104 @@ class VerificationAttempt(Base):
 
     account: Mapped[Account] = relationship(back_populates="attempts")
     run: Mapped[VerificationRun | None] = relationship(back_populates="attempts")
+
+class Configuration(Base):
+    """Runtime settings edited from the dashboard's configuration page.
+
+    Key/value so new settings (auth URL, work URL, and more later) can be added
+    without a schema change. Values fall back to environment defaults when unset.
+    """
+
+    __tablename__ = "configuration"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class WorkKind(str, enum.Enum):
+    ALBUM = "album"
+    TRACK = "track"      # a single, or a track inside an album
+    EPISODE = "episode"
+    OTHER = "other"
+
+
+class Speaker(Base):
+    """A creator/speaker profile whose works the worker lists."""
+
+    __tablename__ = "speakers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    profile_url: Mapped[str] = mapped_column(Text, unique=True, index=True)
+    name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    works: Mapped[list[WorkItem]] = relationship(
+        back_populates="speaker", order_by="WorkItem.ref_number"
+    )
+
+
+class WorkItem(Base):
+    """One work found on a speaker's profile: an album, a track/single, or an
+    episode. ``ref_number`` is the per-speaker reference used to cite it later.
+    Tracks found inside an album point to it through ``parent_id``.
+    """
+
+    __tablename__ = "work_items"
+    __table_args__ = (
+        UniqueConstraint("speaker_id", "ref_number", name="uq_work_ref_per_speaker"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    speaker_id: Mapped[int] = mapped_column(ForeignKey("speakers.id"), index=True)
+    ref_number: Mapped[int] = mapped_column(Integer)  # unique within the speaker
+    url: Mapped[str] = mapped_column(Text, unique=True, index=True)
+    title: Mapped[str] = mapped_column(Text, default="")
+    kind: Mapped[WorkKind] = mapped_column(_enum(WorkKind), index=True)
+    parent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("work_items.id"), nullable=True, index=True
+    )
+    first_scan_id: Mapped[int | None] = mapped_column(
+        ForeignKey("work_scans.id"), nullable=True
+    )
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    speaker: Mapped[Speaker] = relationship(back_populates="works")
+    parent: Mapped[WorkItem | None] = relationship(remote_side="WorkItem.id")
+
+
+class WorkScanStatus(str, enum.Enum):
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class WorkScan(Base):
+    """One run of the worker: log in with a verified account, open the work URL,
+    and list the speaker's works.
+    """
+
+    __tablename__ = "work_scans"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    speaker_id: Mapped[int | None] = mapped_column(
+        ForeignKey("speakers.id"), nullable=True, index=True
+    )
+    account_id: Mapped[int | None] = mapped_column(
+        ForeignKey("accounts.id"), nullable=True
+    )
+    work_url: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[WorkScanStatus] = mapped_column(
+        _enum(WorkScanStatus), default=WorkScanStatus.RUNNING, index=True
+    )
+    items_found: Mapped[int] = mapped_column(Integer, default=0)
+    items_new: Mapped[int] = mapped_column(Integer, default=0)
+    album_count: Mapped[int] = mapped_column(Integer, default=0)
+    track_count: Mapped[int] = mapped_column(Integer, default=0)
+    episode_count: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
