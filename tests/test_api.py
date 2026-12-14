@@ -87,7 +87,7 @@ def test_csv_of_ten_is_counted_and_ends_unverified(client):
     assert all(a["status"] == "unverified" for a in listing["items"])
 
     assert client.get(f"{BASE}/overview").json() == {
-        "accounts": {"uploaded": 0, "unverified": 10, "verified": 0, "total": 10},
+        "accounts": {"uploaded": 0, "unverified": 10, "verified": 0, "failed": 0, "total": 10},
         "uploads": {"uploaded": 0, "processing": 0, "completed": 1, "total": 1,
                     "rejected_duplicates": 0, "rejected_invalid": 0},
     }

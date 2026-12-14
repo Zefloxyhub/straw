@@ -26,7 +26,15 @@ def app(settings):
 
 
 @pytest.fixture
-def client(app) -> TestClient:
+def mock_verifier():
+    from straw.verifier import MockVerifier
+
+    return MockVerifier(good_password="correct-password")
+
+
+@pytest.fixture
+def client(app, mock_verifier) -> TestClient:
+    app.state.make_verifier = lambda: mock_verifier
     c = TestClient(app)
     c.headers["X-Admin-Token"] = ADMIN_TOKEN
     return c

@@ -34,14 +34,21 @@ class AccountStatus(str, enum.Enum):
     UPLOADED = "uploaded"
     UNVERIFIED = "unverified"
     VERIFIED = "verified"
+    FAILED = "failed"  # verification tried and the login did not succeed
 
 
-# The only moves an account may make.
+# The only moves an account may make. Verification takes an account from
+# unverified (or failed, on retry) to verified on a successful login, or to
+# failed when the login does not reach the main page.
 ALLOWED_TRANSITIONS: dict[AccountStatus, set[AccountStatus]] = {
     AccountStatus.UPLOADED: {AccountStatus.UNVERIFIED},
-    AccountStatus.UNVERIFIED: {AccountStatus.VERIFIED},
+    AccountStatus.UNVERIFIED: {AccountStatus.VERIFIED, AccountStatus.FAILED},
+    AccountStatus.FAILED: {AccountStatus.VERIFIED, AccountStatus.FAILED},
     AccountStatus.VERIFIED: set(),
 }
+
+# Accounts verification will act on.
+VERIFIABLE_STATUSES = {AccountStatus.UNVERIFIED, AccountStatus.FAILED}
 
 
 class UploadSource(str, enum.Enum):
@@ -119,8 +126,17 @@ class Account(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     unverified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Verification bookkeeping.
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     upload: Mapped[Upload] = relationship(back_populates="accounts")
+    attempts: Mapped[list[VerificationAttempt]] = relationship(
+        back_populates="account",
+        order_by="VerificationAttempt.id",
+        cascade="all, delete-orphan",
+    )
 
 
 class UploadRejection(Base):
@@ -136,3 +152,46 @@ class UploadRejection(Base):
     detail: Mapped[str] = mapped_column(String(500))
 
     upload: Mapped[Upload] = relationship(back_populates="rejections")
+
+
+class VerificationRunStatus(str, enum.Enum):
+    RUNNING = "running"
+    COMPLETED = "completed"
+
+
+class VerificationRun(Base):
+    """One batch verification pass over a set of accounts."""
+
+    __tablename__ = "verification_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    status: Mapped[VerificationRunStatus] = mapped_column(
+        _enum(VerificationRunStatus), default=VerificationRunStatus.RUNNING, index=True
+    )
+    include_failed: Mapped[bool] = mapped_column(default=False)
+    targeted: Mapped[int] = mapped_column(Integer, default=0)
+    verified_count: Mapped[int] = mapped_column(Integer, default=0)
+    failed_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    attempts: Mapped[list[VerificationAttempt]] = relationship(back_populates="run")
+
+
+class VerificationAttempt(Base):
+    """A single login attempt against the platform for one account."""
+
+    __tablename__ = "verification_attempts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), index=True)
+    run_id: Mapped[int | None] = mapped_column(
+        ForeignKey("verification_runs.id"), nullable=True, index=True
+    )
+    succeeded: Mapped[bool] = mapped_column(index=True)
+    detail: Mapped[str] = mapped_column(String(500), default="")
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    account: Mapped[Account] = relationship(back_populates="attempts")
+    run: Mapped[VerificationRun | None] = relationship(back_populates="attempts")

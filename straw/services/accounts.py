@@ -15,6 +15,7 @@ the hook for the verification step.
 from __future__ import annotations
 
 import threading
+import time
 from dataclasses import dataclass
 
 from sqlalchemy import func, select
@@ -23,6 +24,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from straw.csv_import import parse_accounts_csv
 from straw.models import (
     ALLOWED_TRANSITIONS,
+    VERIFIABLE_STATUSES,
     Account,
     AccountStatus,
     RejectionReason,
@@ -30,8 +32,12 @@ from straw.models import (
     UploadRejection,
     UploadSource,
     UploadStatus,
+    VerificationAttempt,
+    VerificationRun,
+    VerificationRunStatus,
     utcnow,
 )
+from straw.verifier import VerificationResult, Verifier
 from straw.security import PasswordCipher
 from straw.validation import ValidationError, normalize_email, validate_password
 
@@ -51,6 +57,17 @@ class InvalidTransitionError(Exception):
 
 class NotFoundError(LookupError):
     pass
+
+
+class NotVerifiableError(Exception):
+    """Raised when verification is asked of an account that cannot be verified now."""
+
+    def __init__(self, account: Account) -> None:
+        super().__init__(
+            f"Account {account.id} is {account.status.value}; only unverified or failed "
+            "accounts can be verified"
+        )
+        self.account = account
 
 
 @dataclass
@@ -245,6 +262,128 @@ class AccountService:
         self.session.commit()
         return account
 
+    # ---- verification: unverified/failed -> verified or failed -------------
+    def verify_account(
+        self,
+        account_id: int,
+        verifier: Verifier,
+        run: VerificationRun | None = None,
+    ) -> Account:
+        """Attempt to log in with one account's details and record the result."""
+        account = self.get(account_id)
+        if account is None:
+            raise NotFoundError(f"Account {account_id} not found")
+        if account.status not in VERIFIABLE_STATUSES:
+            raise NotVerifiableError(account)
+        password = (
+            self.cipher.decrypt(account.password_encrypted)
+            if account.password_encrypted
+            else ""
+        )
+        self._run_and_record(account, password, verifier.verify, run)
+        self.session.commit()
+        return account
+
+    def run_verification(
+        self,
+        verifier: Verifier,
+        include_failed: bool = False,
+        limit: int | None = None,
+    ) -> VerificationRun:
+        """Verify every unverified account (and failed ones, on retry).
+
+        One browser session is reused across the whole run.
+        """
+        statuses = {AccountStatus.UNVERIFIED}
+        if include_failed:
+            statuses.add(AccountStatus.FAILED)
+        query = (
+            select(Account)
+            .where(Account.status.in_(statuses))
+            .order_by(Account.id)
+        )
+        if limit is not None:
+            query = query.limit(limit)
+        accounts = list(self.session.scalars(query).all())
+
+        run = VerificationRun(
+            status=VerificationRunStatus.RUNNING,
+            include_failed=include_failed,
+            targeted=len(accounts),
+        )
+        self.session.add(run)
+        self.session.commit()
+
+        try:
+            with verifier.batch() as verify:
+                for account in accounts:
+                    password = (
+                        self.cipher.decrypt(account.password_encrypted)
+                        if account.password_encrypted
+                        else ""
+                    )
+                    succeeded = self._run_and_record(account, password, verify, run)
+                    if succeeded:
+                        run.verified_count += 1
+                    else:
+                        run.failed_count += 1
+                    self.session.commit()
+        finally:
+            run.status = VerificationRunStatus.COMPLETED
+            run.completed_at = utcnow()
+            self.session.commit()
+        return run
+
+    def _run_and_record(
+        self,
+        account: Account,
+        password: str,
+        verify,
+        run: VerificationRun | None,
+    ) -> bool:
+        started = time.monotonic()
+        try:
+            result = verify(account.email, password)
+        except Exception as exc:  # a verifier crash is a failed attempt, not a 500
+            result = VerificationResult(False, f"verifier error: {type(exc).__name__}")
+        duration_ms = int((time.monotonic() - started) * 1000)
+
+        account.attempt_count += 1
+        account.last_attempt_at = utcnow()
+        account.last_error = None if result.succeeded else result.detail[:500]
+        target = AccountStatus.VERIFIED if result.succeeded else AccountStatus.FAILED
+        transition(account, target)
+
+        self.session.add(
+            VerificationAttempt(
+                account=account,
+                run=run,
+                succeeded=result.succeeded,
+                detail=result.detail[:500],
+                duration_ms=duration_ms,
+            )
+        )
+        return result.succeeded
+
+    def list_attempts(self, account_id: int) -> list[VerificationAttempt]:
+        return list(
+            self.session.scalars(
+                select(VerificationAttempt)
+                .where(VerificationAttempt.account_id == account_id)
+                .order_by(VerificationAttempt.id)
+            ).all()
+        )
+
+    def get_run(self, run_id: int) -> VerificationRun | None:
+        return self.session.get(VerificationRun, run_id)
+
+    def list_runs(self, limit: int = 50, offset: int = 0) -> list[VerificationRun]:
+        return list(
+            self.session.scalars(
+                select(VerificationRun).order_by(VerificationRun.id.desc()).limit(limit).offset(offset)
+            ).all()
+        )
+
     # ---- reading -----------------------------------------------------------
     def get(self, account_id: int) -> Account | None:
         return self.session.get(Account, account_id)
@@ -307,3 +446,48 @@ def process_upload_job(factory: sessionmaker[Session], cipher: PasswordCipher, u
     """Background job: process one upload in its own session."""
     with factory() as session:
         AccountService(session, cipher).process_upload(upload_id)
+
+
+def run_verification_job(
+    factory: "sessionmaker[Session]",
+    cipher: PasswordCipher,
+    verifier: Verifier,
+    run_id: int,
+    include_failed: bool,
+    limit: int | None,
+) -> None:
+    """Background job: run a verification pass in its own session.
+
+    The run row already exists (created by the endpoint); this fills it in.
+    """
+    with factory() as session:
+        service = AccountService(session, cipher)
+        run = session.get(VerificationRun, run_id)
+        if run is None:
+            return
+        statuses = {AccountStatus.UNVERIFIED}
+        if include_failed:
+            statuses.add(AccountStatus.FAILED)
+        query = select(Account).where(Account.status.in_(statuses)).order_by(Account.id)
+        if limit is not None:
+            query = query.limit(limit)
+        accounts = list(session.scalars(query).all())
+        run.targeted = len(accounts)
+        session.commit()
+        try:
+            with verifier.batch() as verify:
+                for account in accounts:
+                    password = (
+                        cipher.decrypt(account.password_encrypted)
+                        if account.password_encrypted
+                        else ""
+                    )
+                    if service._run_and_record(account, password, verify, run):
+                        run.verified_count += 1
+                    else:
+                        run.failed_count += 1
+                    session.commit()
+        finally:
+            run.status = VerificationRunStatus.COMPLETED
+            run.completed_at = utcnow()
+            session.commit()

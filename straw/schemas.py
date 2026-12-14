@@ -7,7 +7,13 @@ from typing import Annotated
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
-from straw.models import AccountStatus, RejectionReason, UploadSource, UploadStatus
+from straw.models import (
+    AccountStatus,
+    RejectionReason,
+    UploadSource,
+    UploadStatus,
+    VerificationRunStatus,
+)
 
 
 def _as_utc(v: datetime | None) -> datetime | None:
@@ -35,6 +41,9 @@ class AccountOut(BaseModel):
     email: str
     status: AccountStatus
     upload_id: int
+    attempt_count: int
+    last_attempt_at: OptUTCDateTime
+    last_error: str | None
     created_at: UTCDateTime
     unverified_at: OptUTCDateTime
     verified_at: OptUTCDateTime
@@ -85,8 +94,45 @@ class AccountsOverview(BaseModel):
     """Counts for the accounts section of the dashboard."""
 
     accounts: dict[str, int] = Field(
-        description="Accounts per status: uploaded, unverified, verified, and total"
+        description="Accounts per status: uploaded, unverified, verified, failed, and total"
     )
     uploads: dict[str, int] = Field(
         description="Uploads per status, total, and rows rejected as duplicates or invalid"
     )
+
+
+class VerificationAttemptOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    account_id: int
+    run_id: int | None
+    succeeded: bool
+    detail: str
+    duration_ms: int
+    created_at: UTCDateTime
+
+
+class VerifyAccountResult(BaseModel):
+    account: AccountOut
+    attempt: VerificationAttemptOut
+
+
+class VerificationRunOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    status: VerificationRunStatus
+    include_failed: bool
+    targeted: int
+    verified_count: int
+    failed_count: int
+    created_at: UTCDateTime
+    completed_at: OptUTCDateTime
+
+
+class StartVerification(BaseModel):
+    include_failed: bool = Field(
+        default=False, description="Also retry accounts that previously failed verification"
+    )
+    limit: int | None = Field(default=None, ge=1, description="Verify at most this many accounts")

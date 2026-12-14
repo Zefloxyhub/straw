@@ -15,7 +15,7 @@ from fastapi import (
 )
 from fastapi.responses import JSONResponse
 
-from straw.api.deps import get_account_service, require_admin
+from straw.api.deps import get_account_service, get_verifier, require_admin
 from straw.csv_import import CSVFormatError
 from straw.models import AccountStatus
 from straw.schemas import (
@@ -24,10 +24,21 @@ from straw.schemas import (
     AccountOut,
     AccountsOverview,
     ManualAddRejected,
+    StartVerification,
     UploadDetail,
     UploadOut,
+    VerificationAttemptOut,
+    VerificationRunOut,
+    VerifyAccountResult,
 )
-from straw.services.accounts import AccountService, process_upload_job
+from straw.services.accounts import (
+    AccountService,
+    NotFoundError,
+    NotVerifiableError,
+    process_upload_job,
+    run_verification_job,
+)
+from straw.verifier import Verifier
 
 router = APIRouter(prefix="/accounts", dependencies=[Depends(require_admin)])
 
@@ -122,6 +133,80 @@ def get_upload(upload_id: int, service: AccountService = Depends(get_account_ser
 @router.get("/overview", response_model=AccountsOverview)
 def overview(service: AccountService = Depends(get_account_service)):
     return AccountsOverview(accounts=service.status_counts(), uploads=service.upload_counts())
+
+
+@router.post("/verify", response_model=VerificationRunOut, status_code=status.HTTP_202_ACCEPTED)
+def start_verification(
+    request: Request,
+    background: BackgroundTasks,
+    body: StartVerification = StartVerification(),
+    service: AccountService = Depends(get_account_service),
+    verifier: Verifier = Depends(get_verifier),
+):
+    """Start verifying unverified accounts (and failed ones, if include_failed).
+
+    Each account's details are used to log in to the platform; reaching the
+    main page marks it verified, otherwise it is marked failed. Runs in the
+    background; follow progress at GET /accounts/verifications/{id}.
+    """
+    from straw.models import VerificationRun, VerificationRunStatus
+
+    run = VerificationRun(
+        status=VerificationRunStatus.RUNNING, include_failed=body.include_failed
+    )
+    service.session.add(run)
+    service.session.commit()
+    run_id = run.id
+    background.add_task(
+        run_verification_job,
+        request.app.state.session_factory,
+        request.app.state.cipher,
+        verifier,
+        run_id,
+        body.include_failed,
+        body.limit,
+    )
+    return run
+
+
+@router.get("/verifications", response_model=list[VerificationRunOut])
+def list_verifications(
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    service: AccountService = Depends(get_account_service),
+):
+    return service.list_runs(limit, offset)
+
+
+@router.get("/verifications/{run_id}", response_model=VerificationRunOut)
+def get_verification(run_id: int, service: AccountService = Depends(get_account_service)):
+    run = service.get_run(run_id)
+    if run is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Verification run not found")
+    return run
+
+
+@router.post("/{account_id}/verify", response_model=VerifyAccountResult)
+def verify_one(
+    account_id: int,
+    service: AccountService = Depends(get_account_service),
+    verifier: Verifier = Depends(get_verifier),
+):
+    """Verify a single account now and return the result (waits for the login)."""
+    try:
+        account = service.verify_account(account_id, verifier)
+    except NotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    except NotVerifiableError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    return VerifyAccountResult(account=account, attempt=account.attempts[-1])
+
+
+@router.get("/{account_id}/attempts", response_model=list[VerificationAttemptOut])
+def account_attempts(account_id: int, service: AccountService = Depends(get_account_service)):
+    if service.get(account_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Account not found")
+    return service.list_attempts(account_id)
 
 
 @router.get("", response_model=AccountList)

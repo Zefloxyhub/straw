@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from straw.services.accounts import AccountService
 from straw.security import token_matches
+from straw.verifier import Verifier, VerifierNotConfigured
 
 
 def get_session(request: Request) -> Iterator[Session]:
@@ -33,3 +34,13 @@ def require_admin(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Admin token missing or wrong",
         )
+
+
+def get_verifier(request: Request) -> Verifier:
+    """Build the configured verifier, or 503 if no platform is wired up."""
+    try:
+        return request.app.state.make_verifier()
+    except VerifierNotConfigured as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc

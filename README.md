@@ -6,18 +6,23 @@ Admin-only service for managing Gmail accounts. Everything here belongs to the
 ## Account lifecycle
 
 ```
-uploaded ──(upload checks pass)──▶ unverified ──(verification)──▶ verified ──▶ next stage
-    │
-    └──(checks fail)──▶ removed, kept as a rejection on its upload with the reason
+uploaded ──(upload checks pass)──▶ unverified ──(login succeeds)──▶ verified ──▶ next stage
+    │                                   │   ▲
+    │                        (login fails)  │ (retry succeeds)
+    │                                   ▼   │
+    └──(checks fail)──▶ rejected        failed ──(retry fails)──▶ failed
 ```
 
 | Status | Meaning |
 |---|---|
 | `uploaded` | Received and saved exactly as sent; checks not finished |
 | `unverified` | Passed the upload checks: Gmail address present and well formed, password present, not a duplicate |
-| `verified` | Confirmed by the verification step (next stage); ready for what follows |
+| `verified` | The email and password logged in to the platform and reached the main page |
+| `failed` | Verification was tried but the login did not reach the main page; can be retried |
 
-An account can only move forward one step at a time; it can't skip a step or go back.
+An account moves forward one step at a time. Verification takes it from
+`unverified` (or `failed`, on retry) to `verified` on a successful login, or to
+`failed` otherwise. A verified account is final.
 
 Every upload, a CSV file or one manual entry, is recorded with its own status
 (`uploaded` → `processing` → `completed`) and counts:
@@ -66,8 +71,43 @@ Interactive API docs: http://localhost:8000/docs
 | GET | `/api/accounts/overview` | Accounts per status, uploads per status, rejection totals |
 | GET | `/api/accounts` | List accounts; filter with `status`, `upload_id`; page with `limit`, `offset` |
 | GET | `/api/accounts/{id}` | One account |
+| POST | `/api/accounts/{id}/verify` | Verify one account now; waits for the login and returns the result |
+| POST | `/api/accounts/verify` | Start verifying all unverified accounts in the background. Body: `{"include_failed": false, "limit": null}`. Returns a verification run |
+| GET | `/api/accounts/verifications` | Verification runs, newest first |
+| GET | `/api/accounts/verifications/{id}` | One run: counts and status |
+| GET | `/api/accounts/{id}/attempts` | Every login attempt for an account, with the reason |
 
 Passwords are encrypted in the database and never returned by the API.
+
+## Verification
+
+Verification logs in to **your platform** with each account's stored email and
+password, using a real browser (Chromium via Playwright). An account is
+verified only when login reaches the main page, confirmed two ways at once:
+
+1. a session cookie or token is set, and
+2. the main page shows a known element or text.
+
+If either is missing, the account is marked `failed` with the reason, and can
+be retried later (per account, or with `include_failed` on a run). Every attempt
+is recorded with its outcome and how long it took.
+
+### Wiring it to your platform
+
+Set these before starting the server (see `.env.example`). Until
+`STRAW_VERIFY_LOGIN_URL` is set, the verification endpoints return `503`.
+
+| Variable | Purpose |
+|---|---|
+| `STRAW_VERIFY_LOGIN_URL` | The login page URL |
+| `STRAW_VERIFY_EMAIL_SELECTOR` / `STRAW_VERIFY_PASSWORD_SELECTOR` | CSS selectors for the form fields (sensible defaults provided) |
+| `STRAW_VERIFY_SUBMIT_SELECTOR` | CSS selector for the submit button |
+| `STRAW_VERIFY_SUCCESS_COOKIE` | Name (or part) of the session cookie/token set on success |
+| `STRAW_VERIFY_SUCCESS_SELECTOR` / `STRAW_VERIFY_SUCCESS_TEXT` | An element and/or text only the main page shows |
+| `STRAW_VERIFY_SUCCESS_URL_CONTAINS` | Optional: the URL after login contains this |
+| `STRAW_VERIFY_HEADLESS` | `false` to watch the browser (default `true`) |
+| `STRAW_VERIFY_TIMEOUT_MS` | Per-step timeout (default 20000) |
+| `STRAW_VERIFY_BROWSER_PATH` | Chromium executable path, if Playwright can't find it |
 
 ### Example
 

@@ -26,13 +26,13 @@ def test_rows_stay_uploaded_until_processed(service):
     upload = service.stage_csv(make_csv(10), "a.csv")
     assert upload.status is UploadStatus.UPLOADED
     assert upload.total_rows == 10
-    assert statuses(service) == {"uploaded": 10, "unverified": 0, "verified": 0}
+    assert statuses(service) == {"uploaded": 10, "unverified": 0, "verified": 0, "failed": 0}
 
     service.process_upload(upload.id)
     assert upload.status is UploadStatus.COMPLETED
     assert upload.accepted_count == 10
     assert upload.completed_at is not None
-    assert statuses(service) == {"uploaded": 0, "unverified": 10, "verified": 0}
+    assert statuses(service) == {"uploaded": 0, "unverified": 10, "verified": 0, "failed": 0}
 
 
 def test_bad_rows_are_removed_and_recorded(service):
@@ -65,7 +65,7 @@ def test_bad_rows_are_removed_and_recorded(service):
         (9, RejectionReason.DUPLICATE_IN_UPLOAD),
     ]
     # Nothing is left behind in "uploaded"; only the good rows moved on.
-    assert statuses(service) == {"uploaded": 0, "unverified": 3, "verified": 0}
+    assert statuses(service) == {"uploaded": 0, "unverified": 3, "verified": 0, "failed": 0}
     emails = {a.email for a in service.list_accounts(upload_id=upload.id)[0]}
     assert emails == {"good@gmail.com", "good2@gmail.com"}
 
@@ -85,7 +85,7 @@ def test_same_email_in_two_pending_uploads_is_accepted_once(service):
     assert service.process_pending() == [first.id, second.id]
     assert first.accepted_count == 2
     assert second.accepted_count == 0 and second.duplicate_count == 2
-    assert statuses(service) == {"uploaded": 0, "unverified": 2, "verified": 0}
+    assert statuses(service) == {"uploaded": 0, "unverified": 2, "verified": 0, "failed": 0}
 
 
 def test_unverified_to_verified(service):
@@ -93,7 +93,7 @@ def test_unverified_to_verified(service):
     assert account.status is AccountStatus.UNVERIFIED and account.unverified_at
     service.mark_verified(account.id)
     assert account.status is AccountStatus.VERIFIED and account.verified_at
-    assert statuses(service) == {"uploaded": 0, "unverified": 0, "verified": 1}
+    assert statuses(service) == {"uploaded": 0, "unverified": 0, "verified": 1, "failed": 0}
 
 
 def test_lifecycle_cannot_skip_or_go_back(service):
