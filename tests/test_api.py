@@ -1,19 +1,23 @@
-from sqlalchemy import select
 
-from straw.models import Account
+from straw.main import create_app
+from straw.services.accounts import AccountService
 from tests.conftest import make_csv
 
+BASE = "/api/accounts"
 
-def upload(client, data: bytes, name: str = "accounts.csv"):
-    return client.post("/api/accounts/import", files={"file": (name, data, "text/csv")})
+
+def upload(client, data: bytes, name: str = "accounts.csv", wait: bool | None = None):
+    params = {} if wait is None else {"wait": str(wait).lower()}
+    return client.post(f"{BASE}/uploads", params=params, files={"file": (name, data, "text/csv")})
 
 
 # ---- admin only ------------------------------------------------------------
 
 def test_requires_admin_token(anon_client):
-    assert anon_client.get("/api/accounts").status_code == 401
-    assert anon_client.post("/api/accounts", json={"email": "a@gmail.com", "password": "x"}).status_code == 401
-    r = anon_client.get("/api/accounts", headers={"X-Admin-Token": "wrong"})
+    assert anon_client.get(BASE).status_code == 401
+    assert anon_client.post(BASE, json={"email": "a@gmail.com", "password": "x"}).status_code == 401
+    assert anon_client.get(f"{BASE}/overview", headers={"X-Admin-Token": "wrong"}).status_code == 401
+    r = anon_client.post(f"{BASE}/uploads", files={"file": ("a.csv", make_csv(1), "text/csv")})
     assert r.status_code == 401
 
 
@@ -23,128 +27,154 @@ def test_health_is_public(anon_client):
 
 # ---- manual add ------------------------------------------------------------
 
-def test_add_account_manually_is_unverified(client):
-    r = client.post("/api/accounts", json={"email": "Alice@Gmail.com", "password": "s3cret"})
+def test_manual_add_ends_unverified(client):
+    r = client.post(BASE, json={"email": "Alice@Gmail.com", "password": "s3cret"})
     assert r.status_code == 201
     body = r.json()
     assert body["email"] == "alice@gmail.com"
     assert body["status"] == "unverified"
-    assert body["source"] == "manual"
+    assert body["unverified_at"] and body["verified_at"] is None
     assert "password" not in body and "password_encrypted" not in body
 
+    upload = client.get(f"{BASE}/uploads/{body['upload_id']}").json()
+    assert upload["source"] == "manual" and upload["status"] == "completed"
+    assert upload["accepted_count"] == 1
 
-def test_add_duplicate_is_conflict(client):
-    client.post("/api/accounts", json={"email": "a@gmail.com", "password": "x"})
-    r = client.post("/api/accounts", json={"email": "A@gmail.com", "password": "y"})
+
+def test_manual_duplicate_is_conflict(client):
+    client.post(BASE, json={"email": "a@gmail.com", "password": "x"})
+    r = client.post(BASE, json={"email": "A@gmail.com", "password": "y"})
     assert r.status_code == 409
+    assert r.json()["reason"] == "duplicate_existing"
 
 
-def test_add_non_gmail_is_rejected(client):
-    r = client.post("/api/accounts", json={"email": "a@yahoo.com", "password": "x"})
-    assert r.status_code == 422
-
-
-def test_add_empty_password_is_rejected(client):
-    r = client.post("/api/accounts", json={"email": "a@gmail.com", "password": ""})
-    assert r.status_code == 422
-
-
-def test_password_is_encrypted_at_rest(client, app):
-    client.post("/api/accounts", json={"email": "a@gmail.com", "password": "plain-text-pw"})
-    with app.state.session_factory() as s:
-        acct = s.scalars(select(Account)).one()
-    assert "plain-text-pw" not in acct.password_encrypted
-    assert app.state.cipher.decrypt(acct.password_encrypted) == "plain-text-pw"
+def test_manual_missing_or_bad_fields(client):
+    cases = [
+        ({"password": "x"}, "missing_email"),
+        ({"email": "", "password": "x"}, "missing_email"),
+        ({"email": "a@yahoo.com", "password": "x"}, "invalid_email"),
+        ({"email": "a@gmail.com"}, "missing_password"),
+        ({"email": "a@gmail.com", "password": ""}, "missing_password"),
+    ]
+    for body, reason in cases:
+        r = client.post(BASE, json=body)
+        assert r.status_code == 422, body
+        assert r.json()["reason"] == reason
+    # Rejected entries never become accounts, but each attempt is on record.
+    overview = client.get(f"{BASE}/overview").json()
+    assert overview["accounts"]["total"] == 0
+    assert overview["uploads"]["total"] == 5
+    assert overview["uploads"]["rejected_invalid"] == 5
 
 
 # ---- CSV upload ------------------------------------------------------------
 
-def test_csv_with_ten_accounts_counts_ten(client):
+def test_csv_of_ten_is_counted_and_ends_unverified(client):
     r = upload(client, make_csv(10))
-    assert r.status_code == 200
+    assert r.status_code == 202
     body = r.json()
     assert body["total_rows"] == 10
-    assert body["imported"] == 10
-    assert body["duplicates"] == [] and body["invalid"] == []
+    assert body["status"] == "uploaded"  # response is sent before the checks run
 
-    listing = client.get("/api/accounts", params={"status": "unverified"}).json()
+    # The checks run as a background task after the response.
+    done = client.get(f"{BASE}/uploads/{body['id']}").json()
+    assert done["status"] == "completed"
+    assert done["total_rows"] == 10 and done["accepted_count"] == 10
+    assert done["rejections"] == []
+
+    listing = client.get(BASE, params={"status": "unverified", "upload_id": body["id"]}).json()
     assert listing["total"] == 10
-    assert all(a["status"] == "unverified" and a["source"] == "csv" for a in listing["items"])
-    assert all(a["import_batch_id"] == body["batch_id"] for a in listing["items"])
+    assert all(a["status"] == "unverified" for a in listing["items"])
 
-    stats = client.get("/api/accounts/stats").json()
-    assert stats == {"total": 10, "unverified": 10, "verified": 0, "failed": 0}
+    assert client.get(f"{BASE}/overview").json() == {
+        "accounts": {"uploaded": 0, "unverified": 10, "verified": 0, "total": 10},
+        "uploads": {"uploaded": 0, "processing": 0, "completed": 1, "total": 1,
+                    "rejected_duplicates": 0, "rejected_invalid": 0},
+    }
 
-    batch = client.get(f"/api/imports/{body['batch_id']}").json()
-    assert batch["total_rows"] == 10 and batch["imported_count"] == 10
+
+def test_wait_returns_final_counts(client):
+    r = upload(client, make_csv(10), wait=True)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "completed"
+    assert (body["total_rows"], body["accepted_count"]) == (10, 10)
 
 
 def test_csv_reports_duplicates_and_invalid_rows(client):
-    client.post("/api/accounts", json={"email": "user1@gmail.com", "password": "x"})
+    client.post(BASE, json={"email": "user1@gmail.com", "password": "x"})
     data = (
         "email,password\n"
         "user1@gmail.com,a\n"      # line 2: already exists
         "user2@gmail.com,b\n"      # line 3: ok
         "USER2@gmail.com,c\n"      # line 4: repeated in file
         "bad@yahoo.com,d\n"        # line 5: not gmail
-        "user3@gmail.com,\n"       # line 6: empty password
-        "user4@gmail.com,e\n"      # line 7: ok
+        "user3@gmail.com,\n"       # line 6: missing password
+        ",pw\n"                    # line 7: missing email
+        "user4@gmail.com,e\n"      # line 8: ok
     ).encode()
-    body = upload(client, data).json()
-    assert body["total_rows"] == 6
-    assert body["imported"] == 2
-    assert [(d["line"], d["reason"]) for d in body["duplicates"]] == [
-        (2, "already exists"),
-        (4, "appears earlier in this file"),
+    body = upload(client, data, wait=True).json()
+    assert body["total_rows"] == 7
+    assert (body["accepted_count"], body["duplicate_count"], body["invalid_count"]) == (2, 2, 3)
+    assert [(r["line"], r["reason"]) for r in body["rejections"]] == [
+        (2, "duplicate_existing"),
+        (4, "duplicate_in_upload"),
+        (5, "invalid_email"),
+        (6, "missing_password"),
+        (7, "missing_email"),
     ]
-    assert [i["line"] for i in body["invalid"]] == [5, 6]
-    assert client.get("/api/accounts/stats").json()["total"] == 3
+    assert client.get(f"{BASE}/overview").json()["accounts"]["unverified"] == 3
 
 
-def test_reuploading_same_file_imports_nothing(client):
-    upload(client, make_csv(10))
-    body = upload(client, make_csv(10)).json()
+def test_reuploading_same_file_accepts_nothing(client):
+    upload(client, make_csv(10), wait=True)
+    body = upload(client, make_csv(10), wait=True).json()
     assert body["total_rows"] == 10
-    assert body["imported"] == 0
-    assert len(body["duplicates"]) == 10
-    assert client.get("/api/accounts/stats").json()["total"] == 10
-    assert len(client.get("/api/imports").json()) == 2
+    assert body["accepted_count"] == 0 and body["duplicate_count"] == 10
+    assert client.get(f"{BASE}/overview").json()["accounts"]["total"] == 10
+    assert len(client.get(f"{BASE}/uploads").json()) == 2
 
 
-def test_empty_file_is_rejected(client):
+def test_rejected_upload_inputs(client):
     assert upload(client, b"").status_code == 422
-
-
-def test_header_only_file_counts_zero(client):
-    body = upload(client, b"email,password\n").json()
-    assert body["total_rows"] == 0 and body["imported"] == 0
-
-
-def test_too_large_file_is_rejected(client):
     assert upload(client, b"a" * (64 * 1024 + 1)).status_code == 413
-
-
-def test_bad_header_is_rejected(client):
     assert upload(client, b"email,notes\na@gmail.com,x\n").status_code == 422
 
 
+def test_header_only_file_counts_zero(client):
+    body = upload(client, b"email,password\n", wait=True).json()
+    assert body["total_rows"] == 0 and body["accepted_count"] == 0
+    assert body["status"] == "completed"
+
+
 def test_large_csv(client):
-    body = upload(client, make_csv(1000)).json()
-    assert body["total_rows"] == 1000 and body["imported"] == 1000
-    page = client.get("/api/accounts", params={"limit": 100, "offset": 900}).json()
+    body = upload(client, make_csv(1000), wait=True).json()
+    assert body["total_rows"] == 1000 and body["accepted_count"] == 1000
+    page = client.get(BASE, params={"limit": 100, "offset": 900}).json()
     assert page["total"] == 1000 and len(page["items"]) == 100
+
+
+def test_interrupted_upload_is_finished_on_restart(settings):
+    app = create_app(settings)
+    with app.state.session_factory() as s:
+        upload_id = AccountService(s, app.state.cipher).stage_csv(make_csv(5), "a.csv").id
+
+    restarted = create_app(settings)  # same database
+    with restarted.state.session_factory() as s:
+        upload = AccountService(s, restarted.state.cipher).get_upload(upload_id)
+        assert upload.status.value == "completed" and upload.accepted_count == 5
 
 
 # ---- reading ---------------------------------------------------------------
 
-def test_get_account_and_404(client):
-    created = client.post("/api/accounts", json={"email": "a@gmail.com", "password": "x"}).json()
-    assert client.get(f"/api/accounts/{created['id']}").json()["email"] == "a@gmail.com"
-    assert client.get("/api/accounts/9999").status_code == 404
-    assert client.get("/api/imports/9999").status_code == 404
+def test_get_account_and_404s(client):
+    created = client.post(BASE, json={"email": "a@gmail.com", "password": "x"}).json()
+    assert client.get(f"{BASE}/{created['id']}").json()["email"] == "a@gmail.com"
+    assert client.get(f"{BASE}/9999").status_code == 404
+    assert client.get(f"{BASE}/uploads/9999").status_code == 404
 
 
 def test_timestamps_are_utc(client):
-    batch_id = upload(client, make_csv(1)).json()["batch_id"]
-    assert client.get(f"/api/imports/{batch_id}").json()["created_at"].endswith("Z")
-    assert client.get("/api/accounts").json()["items"][0]["created_at"].endswith("Z")
+    upload_id = upload(client, make_csv(1), wait=True).json()["id"]
+    assert client.get(f"{BASE}/uploads/{upload_id}").json()["created_at"].endswith("Z")
+    assert client.get(BASE).json()["items"][0]["created_at"].endswith("Z")

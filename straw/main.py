@@ -12,6 +12,7 @@ from straw.api.accounts import router as accounts_router
 from straw.config import Settings, get_settings
 from straw.db import init_db, make_engine, make_session_factory
 from straw.security import PasswordCipher
+from straw.services.accounts import AccountService
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -24,6 +25,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.session_factory = make_session_factory(engine)
     app.state.cipher = PasswordCipher(settings.secret_key)
+
+    # Finish any upload that was interrupted (e.g. by a restart) before its checks ran.
+    with app.state.session_factory() as session:
+        AccountService(session, app.state.cipher).process_pending()
 
     @app.get("/health", tags=["meta"])
     def health() -> dict[str, str]:

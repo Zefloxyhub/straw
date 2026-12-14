@@ -1,39 +1,75 @@
-"""Account management: manual add, CSV import, listing and counts."""
+"""Account management.
+
+Every upload, manual or CSV, goes through two phases:
+
+1. stage:   save every row as an account with status ``uploaded``, exactly as
+            received. The upload's ``total_rows`` is known at this point.
+2. process: check each uploaded account. Accounts that pass move to
+            ``unverified``; the rest are removed and recorded as rejections on
+            the upload (missing/invalid email, missing password, duplicate).
+
+``mark_verified`` moves an account from ``unverified`` to ``verified``; it is
+the hook for the verification step.
+"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import threading
+from dataclasses import dataclass
 
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from straw.csv_import import parse_accounts_csv
-from straw.models import Account, AccountSource, AccountStatus, ImportBatch
+from straw.models import (
+    ALLOWED_TRANSITIONS,
+    Account,
+    AccountStatus,
+    RejectionReason,
+    Upload,
+    UploadRejection,
+    UploadSource,
+    UploadStatus,
+    utcnow,
+)
 from straw.security import PasswordCipher
 from straw.validation import ValidationError, normalize_email, validate_password
 
+# Uploads are processed one at a time so two uploads cannot both accept the
+# same email. (Single process only; the database index is the final guard.)
+_PROCESS_LOCK = threading.Lock()
 
-class DuplicateAccountError(Exception):
-    def __init__(self, email: str) -> None:
-        super().__init__(f"Account {email} already exists")
-        self.email = email
+
+class InvalidTransitionError(Exception):
+    def __init__(self, account: Account, target: AccountStatus) -> None:
+        super().__init__(
+            f"Account {account.id} cannot move from {account.status.value} to {target.value}"
+        )
+        self.account = account
+        self.target = target
+
+
+class NotFoundError(LookupError):
+    pass
 
 
 @dataclass
-class RowProblem:
-    line: int
-    email: str
-    reason: str
+class ManualResult:
+    upload: Upload
+    account: Account | None
+    rejection: UploadRejection | None
 
 
-@dataclass
-class ImportResult:
-    batch: ImportBatch
-    total_rows: int
-    imported: int
-    duplicates: list[RowProblem] = field(default_factory=list)
-    invalid: list[RowProblem] = field(default_factory=list)
+def transition(account: Account, target: AccountStatus) -> None:
+    """Move an account to ``target`` if the lifecycle allows it."""
+    if target not in ALLOWED_TRANSITIONS[account.status]:
+        raise InvalidTransitionError(account, target)
+    account.status = target
+    now = utcnow()
+    if target is AccountStatus.UNVERIFIED:
+        account.unverified_at = now
+    elif target is AccountStatus.VERIFIED:
+        account.verified_at = now
 
 
 class AccountService:
@@ -41,140 +77,233 @@ class AccountService:
         self.session = session
         self.cipher = cipher
 
-    # ---- create -------------------------------------------------------
-    def add_account(self, email: str, password: str) -> Account:
-        """Add one account by hand. It starts out unverified."""
-        email = normalize_email(email)
-        password = validate_password(password)
-        if self._exists(email):
-            raise DuplicateAccountError(email)
-        account = Account(
-            email=email,
-            password_encrypted=self.cipher.encrypt(password),
-            status=AccountStatus.UNVERIFIED,
-            source=AccountSource.MANUAL,
-        )
-        self.session.add(account)
-        try:
-            self.session.commit()
-        except IntegrityError:
-            self.session.rollback()
-            raise DuplicateAccountError(email) from None
-        return account
-
-    def import_csv(self, data: bytes, filename: str) -> ImportResult:
-        """Read a CSV, add every valid new account as unverified, and count them.
-
-        The whole file is saved in one transaction: either every valid row is
-        added or none is.
-        """
+    # ---- phase 1: stage --------------------------------------------------
+    def stage_csv(self, data: bytes, filename: str | None) -> Upload:
+        """Save every row of a CSV as an uploaded account. Raises CSVFormatError."""
         rows = parse_accounts_csv(data)
-        batch = ImportBatch(filename=filename[:255] or "upload.csv")
-        self.session.add(batch)
-
-        existing = self._existing_emails(rows)
-        seen: set[str] = set()
-        result = ImportResult(batch=batch, total_rows=len(rows), imported=0)
-
+        upload = Upload(
+            source=UploadSource.CSV,
+            filename=(filename or "upload.csv")[:255],
+            total_rows=len(rows),
+        )
+        self.session.add(upload)
         for row in rows:
-            try:
-                email = normalize_email(row.email)
-                password = validate_password(row.password)
-            except ValidationError as exc:
-                result.invalid.append(RowProblem(row.line, row.email.strip(), str(exc)))
-                continue
-            if email in existing:
-                result.duplicates.append(RowProblem(row.line, email, "already exists"))
-                continue
-            if email in seen:
-                result.duplicates.append(
-                    RowProblem(row.line, email, "appears earlier in this file")
-                )
-                continue
-            seen.add(email)
-            self.session.add(
-                Account(
-                    email=email,
-                    password_encrypted=self.cipher.encrypt(password),
-                    status=AccountStatus.UNVERIFIED,
-                    source=AccountSource.CSV,
-                    import_batch=batch,
-                )
+            self._stage_row(upload, row.line, row.email, row.password)
+        self.session.commit()
+        return upload
+
+    def stage_manual(self, email: str | None, password: str | None) -> Upload:
+        upload = Upload(source=UploadSource.MANUAL, total_rows=1)
+        self.session.add(upload)
+        self._stage_row(upload, 1, email, password)
+        self.session.commit()
+        return upload
+
+    def _stage_row(self, upload: Upload, line: int, email: str | None, password: str | None) -> None:
+        self.session.add(
+            Account(
+                upload=upload,
+                line=line,
+                email=(email or "").strip(),
+                password_encrypted=self.cipher.encrypt(password) if password else None,
+                status=AccountStatus.UPLOADED,
             )
-            result.imported += 1
+        )
 
-        batch.total_rows = result.total_rows
-        batch.imported_count = result.imported
-        batch.duplicate_count = len(result.duplicates)
-        batch.invalid_count = len(result.invalid)
-        try:
+    # ---- phase 2: process ------------------------------------------------
+    def process_upload(self, upload_id: int) -> Upload:
+        """Check an upload's accounts and move the good ones to unverified.
+
+        Safe to call again: a completed upload is returned unchanged.
+        """
+        with _PROCESS_LOCK:
+            upload = self.session.get(Upload, upload_id)
+            if upload is None:
+                raise NotFoundError(f"Upload {upload_id} not found")
+            if upload.status is UploadStatus.COMPLETED:
+                return upload
+            upload.status = UploadStatus.PROCESSING
             self.session.commit()
-        except Exception:
-            self.session.rollback()
-            raise
-        return result
 
-    # ---- read ---------------------------------------------------------
-    def get(self, account_id: int) -> Account | None:
-        return self.session.get(Account, account_id)
+            try:
+                self._check_accounts(upload)
+            except Exception:
+                self.session.rollback()
+                raise
+            return upload
 
-    def list_accounts(
-        self,
-        status: AccountStatus | None = None,
-        batch_id: int | None = None,
-        limit: int = 50,
-        offset: int = 0,
-    ) -> tuple[list[Account], int]:
-        query = select(Account)
-        count_query = select(func.count(Account.id))
-        if status is not None:
-            query = query.where(Account.status == status)
-            count_query = count_query.where(Account.status == status)
-        if batch_id is not None:
-            query = query.where(Account.import_batch_id == batch_id)
-            count_query = count_query.where(Account.import_batch_id == batch_id)
-        items = self.session.scalars(
-            query.order_by(Account.id).limit(limit).offset(offset)
-        ).all()
-        total = self.session.scalar(count_query) or 0
-        return list(items), total
-
-    def stats(self) -> dict[str, int]:
-        counts = {s.value: 0 for s in AccountStatus}
-        rows = self.session.execute(
-            select(Account.status, func.count(Account.id)).group_by(Account.status)
-        ).all()
-        for status, n in rows:
-            counts[status.value] = n
-        counts["total"] = sum(counts[s.value] for s in AccountStatus)
-        return counts
-
-    def list_batches(self, limit: int = 50, offset: int = 0) -> list[ImportBatch]:
-        return list(
+    def _check_accounts(self, upload: Upload) -> None:
+        staged = list(
             self.session.scalars(
-                select(ImportBatch).order_by(ImportBatch.id.desc()).limit(limit).offset(offset)
+                select(Account)
+                .where(Account.upload_id == upload.id, Account.status == AccountStatus.UPLOADED)
+                .order_by(Account.line, Account.id)
             ).all()
         )
+        existing = self._checked_emails(staged)
+        seen: set[str] = set()
+        accepted = duplicates = invalid = 0
 
-    def get_batch(self, batch_id: int) -> ImportBatch | None:
-        return self.session.get(ImportBatch, batch_id)
-
-    # ---- helpers ------------------------------------------------------
-    def _exists(self, email: str) -> bool:
-        return self.session.scalar(select(Account.id).where(Account.email == email)) is not None
-
-    def _existing_emails(self, rows: list) -> set[str]:
-        """Emails from these rows that are already stored."""
-        candidates = []
-        for row in rows:
+        for account in staged:
             try:
-                candidates.append(normalize_email(row.email))
+                email = normalize_email(account.email)
+                password = (
+                    self.cipher.decrypt(account.password_encrypted)
+                    if account.password_encrypted
+                    else None
+                )
+                validate_password(password)
+                if email in existing:
+                    raise ValidationError(
+                        RejectionReason.DUPLICATE_EXISTING, f"{email} already exists"
+                    )
+                if email in seen:
+                    raise ValidationError(
+                        RejectionReason.DUPLICATE_IN_UPLOAD,
+                        f"{email} appears earlier in this upload",
+                    )
+            except ValidationError as exc:
+                self._reject(upload, account, exc)
+                if exc.reason.is_duplicate:
+                    duplicates += 1
+                else:
+                    invalid += 1
+                continue
+            seen.add(email)
+            account.email = email
+            transition(account, AccountStatus.UNVERIFIED)
+            accepted += 1
+
+        upload.accepted_count = accepted
+        upload.duplicate_count = duplicates
+        upload.invalid_count = invalid
+        upload.status = UploadStatus.COMPLETED
+        upload.completed_at = utcnow()
+        self.session.commit()
+
+    def _reject(self, upload: Upload, account: Account, exc: ValidationError) -> None:
+        self.session.add(
+            UploadRejection(
+                upload=upload,
+                line=account.line,
+                email=account.email,
+                reason=exc.reason,
+                detail=exc.detail[:500],
+            )
+        )
+        self.session.delete(account)
+
+    def _checked_emails(self, staged: list[Account]) -> set[str]:
+        """Emails among these rows that already belong to a checked account."""
+        candidates = []
+        for account in staged:
+            try:
+                candidates.append(normalize_email(account.email))
             except ValidationError:
                 pass
         found: set[str] = set()
         for i in range(0, len(candidates), 500):
             chunk = candidates[i : i + 500]
             found.update(
-                self.session.scalars(select(Account.email).where(Account.email.in_(chunk))).all()
+                self.session.scalars(
+                    select(Account.email).where(
+                        Account.email.in_(chunk), Account.status != AccountStatus.UPLOADED
+                    )
+                ).all()
             )
         return found
+
+    def process_pending(self) -> list[int]:
+        """Finish uploads left unprocessed, e.g. after a restart."""
+        ids = list(
+            self.session.scalars(
+                select(Upload.id)
+                .where(Upload.status != UploadStatus.COMPLETED)
+                .order_by(Upload.id)
+            ).all()
+        )
+        for upload_id in ids:
+            self.process_upload(upload_id)
+        return ids
+
+    # ---- manual entry (both phases at once) ------------------------------
+    def add_manual(self, email: str | None, password: str | None) -> ManualResult:
+        upload = self.stage_manual(email, password)
+        self.process_upload(upload.id)
+        account = self.session.scalars(
+            select(Account).where(Account.upload_id == upload.id)
+        ).one_or_none()
+        rejection = upload.rejections[0] if upload.rejections else None
+        return ManualResult(upload=upload, account=account, rejection=rejection)
+
+    # ---- unverified -> verified ------------------------------------------
+    def mark_verified(self, account_id: int) -> Account:
+        account = self.get(account_id)
+        if account is None:
+            raise NotFoundError(f"Account {account_id} not found")
+        transition(account, AccountStatus.VERIFIED)
+        self.session.commit()
+        return account
+
+    # ---- reading -----------------------------------------------------------
+    def get(self, account_id: int) -> Account | None:
+        return self.session.get(Account, account_id)
+
+    def list_accounts(
+        self,
+        status: AccountStatus | None = None,
+        upload_id: int | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[Account], int]:
+        filters = []
+        if status is not None:
+            filters.append(Account.status == status)
+        if upload_id is not None:
+            filters.append(Account.upload_id == upload_id)
+        items = self.session.scalars(
+            select(Account).where(*filters).order_by(Account.id).limit(limit).offset(offset)
+        ).all()
+        total = self.session.scalar(select(func.count(Account.id)).where(*filters)) or 0
+        return list(items), total
+
+    def status_counts(self) -> dict[str, int]:
+        counts = {s.value: 0 for s in AccountStatus}
+        for status, n in self.session.execute(
+            select(Account.status, func.count(Account.id)).group_by(Account.status)
+        ).all():
+            counts[status.value] = n
+        counts["total"] = sum(counts[s.value] for s in AccountStatus)
+        return counts
+
+    def upload_counts(self) -> dict[str, int]:
+        counts = {s.value: 0 for s in UploadStatus}
+        for status, n in self.session.execute(
+            select(Upload.status, func.count(Upload.id)).group_by(Upload.status)
+        ).all():
+            counts[status.value] = n
+        totals = self.session.execute(
+            select(
+                func.count(Upload.id),
+                func.coalesce(func.sum(Upload.duplicate_count), 0),
+                func.coalesce(func.sum(Upload.invalid_count), 0),
+            )
+        ).one()
+        counts["total"], counts["rejected_duplicates"], counts["rejected_invalid"] = totals
+        return counts
+
+    def list_uploads(self, limit: int = 50, offset: int = 0) -> list[Upload]:
+        return list(
+            self.session.scalars(
+                select(Upload).order_by(Upload.id.desc()).limit(limit).offset(offset)
+            ).all()
+        )
+
+    def get_upload(self, upload_id: int) -> Upload | None:
+        return self.session.get(Upload, upload_id)
+
+
+def process_upload_job(factory: sessionmaker[Session], cipher: PasswordCipher, upload_id: int) -> None:
+    """Background job: process one upload in its own session."""
+    with factory() as session:
+        AccountService(session, cipher).process_upload(upload_id)

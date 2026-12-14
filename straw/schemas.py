@@ -7,17 +7,25 @@ from typing import Annotated
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
-from straw.models import AccountSource, AccountStatus
+from straw.models import AccountStatus, RejectionReason, UploadSource, UploadStatus
 
-# SQLite drops timezone info; every stored time is UTC, so mark it as such.
-UTCDateTime = Annotated[
-    datetime, AfterValidator(lambda v: v if v.tzinfo else v.replace(tzinfo=timezone.utc))
-]
+
+def _as_utc(v: datetime | None) -> datetime | None:
+    # SQLite drops timezone info; every stored time is UTC.
+    if v is not None and v.tzinfo is None:
+        return v.replace(tzinfo=timezone.utc)
+    return v
+
+
+UTCDateTime = Annotated[datetime, AfterValidator(_as_utc)]
+OptUTCDateTime = Annotated[datetime | None, AfterValidator(_as_utc)]
 
 
 class AccountCreate(BaseModel):
-    email: str = Field(examples=["someone@gmail.com"])
-    password: str = Field(min_length=1, max_length=256)
+    # Optional so a missing field goes through the upload checks and is
+    # recorded as a rejection, like a bad CSV row.
+    email: str | None = Field(default=None, examples=["someone@gmail.com"])
+    password: str | None = None
 
 
 class AccountOut(BaseModel):
@@ -26,10 +34,10 @@ class AccountOut(BaseModel):
     id: int
     email: str
     status: AccountStatus
-    source: AccountSource
-    import_batch_id: int | None
+    upload_id: int
     created_at: UTCDateTime
-    updated_at: UTCDateTime
+    unverified_at: OptUTCDateTime
+    verified_at: OptUTCDateTime
 
 
 class AccountList(BaseModel):
@@ -39,35 +47,46 @@ class AccountList(BaseModel):
     items: list[AccountOut]
 
 
-class AccountStats(BaseModel):
-    total: int
-    unverified: int
-    verified: int
-    failed: int
+class RejectionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
 
-
-class RowProblemOut(BaseModel):
     line: int
     email: str
-    reason: str
+    reason: RejectionReason
+    detail: str
 
 
-class ImportBatchOut(BaseModel):
+class UploadOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    filename: str
-    total_rows: int
-    imported_count: int
+    source: UploadSource
+    filename: str | None
+    status: UploadStatus
+    total_rows: int = Field(description="Account rows received (header and blank lines excluded)")
+    accepted_count: int = Field(description="Rows that passed the checks and are now unverified")
     duplicate_count: int
     invalid_count: int
     created_at: UTCDateTime
+    completed_at: OptUTCDateTime
 
 
-class ImportResultOut(BaseModel):
-    batch_id: int
-    filename: str
-    total_rows: int = Field(description="Account rows found in the file (blank lines and header excluded)")
-    imported: int = Field(description="New accounts added, all tagged unverified")
-    duplicates: list[RowProblemOut]
-    invalid: list[RowProblemOut]
+class UploadDetail(UploadOut):
+    rejections: list[RejectionOut]
+
+
+class ManualAddRejected(BaseModel):
+    upload_id: int
+    reason: RejectionReason
+    detail: str
+
+
+class AccountsOverview(BaseModel):
+    """Counts for the accounts section of the dashboard."""
+
+    accounts: dict[str, int] = Field(
+        description="Accounts per status: uploaded, unverified, verified, and total"
+    )
+    uploads: dict[str, int] = Field(
+        description="Uploads per status, total, and rows rejected as duplicates or invalid"
+    )

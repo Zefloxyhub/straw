@@ -24,6 +24,18 @@ def test_invalid_emails(raw):
         normalize_email(raw)
 
 
+def test_reasons():
+    from straw.models import RejectionReason as R
+    for raw, reason in [("", R.MISSING_EMAIL), ("   ", R.MISSING_EMAIL), (None, R.MISSING_EMAIL),
+                        ("a@yahoo.com", R.INVALID_EMAIL), ("nope", R.INVALID_EMAIL)]:
+        with pytest.raises(ValidationError) as exc:
+            normalize_email(raw)
+        assert exc.value.reason is reason
+    with pytest.raises(ValidationError) as exc:
+        validate_password("")
+    assert exc.value.reason is R.MISSING_PASSWORD
+
+
 def test_password_rules():
     assert validate_password(" spaces kept ") == " spaces kept "
     with pytest.raises(ValidationError):
