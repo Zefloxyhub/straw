@@ -26,14 +26,49 @@ def get_account_service(
     return AccountService(session, request.app.state.cipher)
 
 
+def _bearer(authorization: str | None) -> str | None:
+    if authorization and authorization.lower().startswith("bearer "):
+        return authorization[7:].strip()
+    return None
+
+
 def require_admin(
-    request: Request, x_admin_token: str | None = Header(default=None)
+    request: Request,
+    session: Session = Depends(get_session),
+    x_admin_token: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
 ) -> None:
-    if not token_matches(x_admin_token, request.app.state.settings.admin_token):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Admin token missing or wrong",
-        )
+    """Allow a logged-in admin (Bearer session token) or the master admin token."""
+    from straw.services.auth import AuthService
+
+    token = _bearer(authorization)
+    if token:
+        admin = AuthService(session).resolve_session(token)
+        if admin is not None:
+            request.state.admin = admin
+            return
+    if token_matches(x_admin_token, request.app.state.settings.admin_token):
+        request.state.admin = None
+        return
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Not authenticated",
+    )
+
+
+def current_admin(
+    request: Request,
+    session: Session = Depends(get_session),
+    authorization: str | None = Header(default=None),
+):
+    """Require a real logged-in admin (not the master token)."""
+    from straw.services.auth import AuthService
+
+    token = _bearer(authorization)
+    admin = AuthService(session).resolve_session(token) if token else None
+    if admin is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Login required")
+    return admin
 
 
 def get_verifier(request: Request) -> Verifier:

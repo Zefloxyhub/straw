@@ -5,10 +5,15 @@ Run with:  uvicorn straw.main:create_app --factory
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 
 from straw import __version__
 from straw.api.accounts import router as accounts_router
+from straw.api.auth import admins_router
+from straw.api.auth import router as auth_router
 from straw.api.config import router as config_router
 from straw.api.schedule import router as schedule_router
 from straw.api.tasks import router as tasks_router
@@ -29,6 +34,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.session_factory = make_session_factory(engine)
     app.state.cipher = PasswordCipher(settings.secret_key)
+
+    # Seed the first admin (username/password). No public sign-up.
+    seed_password = settings.admin_password or settings.admin_token
+    with app.state.session_factory() as session:
+        from straw.services.auth import AuthService
+
+        AuthService(session).ensure_seed_admin(settings.admin_username, seed_password)
 
     def effective_platform():
         """Platform login config with the auth URL from the configuration page
@@ -72,6 +84,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(works_router, prefix="/api", tags=["works"])
     app.include_router(tasks_router, prefix="/api", tags=["tasks"])
     app.include_router(schedule_router, prefix="/api", tags=["schedule"])
+    app.include_router(auth_router, prefix="/api", tags=["auth"])
+    app.include_router(admins_router, prefix="/api", tags=["auth"])
+
+    web_dir = Path(__file__).parent / "web"
+    if web_dir.is_dir():
+        app.mount("/", StaticFiles(directory=str(web_dir), html=True), name="web")
     return app
 
 

@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Straw — Control</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23e8b84b'/%3E%3Ctext x='16' y='23' font-family='Georgia,serif' font-size='20' font-weight='700' text-anchor='middle' fill='%231a1206'%3ES%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="backdrop"></div>
+<div class="grain"></div>
+
+<!-- Login -->
+<div class="login-wrap" id="login">
+  <div class="login-card">
+    <div class="brand-mark">S</div>
+    <h1 class="display">Straw</h1>
+    <p class="sub">Account & activity control. Administrators only.</p>
+    <form id="login-form">
+      <label for="lu">Username</label>
+      <input id="lu" autocomplete="username" autofocus>
+      <label for="lp">Password</label>
+      <input id="lp" type="password" autocomplete="current-password">
+      <button class="btn primary full mt" type="submit" id="login-btn">Enter</button>
+      <div class="error-text" id="login-err"></div>
+    </form>
+  </div>
+</div>
+
+<!-- App -->
+<div class="app" id="app">
+  <aside class="sidebar">
+    <div class="logo"><div class="mark">S</div><b class="display">STRAW</b></div>
+    <div class="nav-item" data-sec="overview"><span class="ic">◆</span> Overview</div>
+    <div class="nav-item" data-sec="accounts"><span class="ic">◇</span> Accounts</div>
+    <div class="nav-item" data-sec="works"><span class="ic">♪</span> Works</div>
+    <div class="nav-item" data-sec="tasker"><span class="ic">⇄</span> Tasker</div>
+    <div class="nav-item" data-sec="schedule"><span class="ic">◷</span> Schedule</div>
+    <div class="nav-item" data-sec="config"><span class="ic">⚙</span> Configuration</div>
+    <div class="nav-item" data-sec="settings"><span class="ic">⛨</span> Settings</div>
+    <div class="spacer"></div>
+    <div class="who"><b id="who-name">—</b><span>Signed in</span></div>
+    <div class="nav-item" id="logout"><span class="ic">⏻</span> Sign out</div>
+  </aside>
+
+  <div class="main">
+    <div class="topbar">
+      <div>
+        <div class="crumb">Straw Control</div>
+        <h2 class="display" id="page-title">Overview</h2>
+      </div>
+      <div class="inline" id="topbar-actions"></div>
+    </div>
+    <div class="content">
+      <div class="section" id="sec-overview"></div>
+      <div class="section" id="sec-accounts"></div>
+      <div class="section" id="sec-works"></div>
+      <div class="section" id="sec-tasker"></div>
+      <div class="section" id="sec-schedule"></div>
+      <div class="section" id="sec-config"></div>
+      <div class="section" id="sec-settings"></div>
+    </div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,7 +1,50 @@
 # Straw — account management
 
-Admin-only service for managing Gmail accounts. Everything here belongs to the
-**accounts section** of the admin dashboard (the dashboard itself comes later).
+Admin-only service for managing Gmail accounts, verifying them against the
+platform, cataloguing a speaker's works, sharing tracks across accounts, and
+scheduling the daily rotation — all driven from a single dark, dramatic
+**control dashboard** served by the backend.
+
+## Dashboard and admin access
+
+The backend serves a single-page dashboard (no build step — plain HTML, CSS and
+JS under `straw/web/`) at the application root. Its sections are wired directly
+to the APIs below:
+
+| Section | Backed by |
+|---|---|
+| Overview | account stats, works summary and today's rotation |
+| Accounts | add one / upload CSV, the account table, verify actions |
+| Works | catalogue summary, sync, kind filter, remove works |
+| Tasker | build and review the round-robin track assignments |
+| Schedule | rotation & timing settings with a 7-day preview |
+| Configuration | auth URL, work URL, worker account, auto-sync |
+| Settings | change your password / username, add more admins |
+
+**Login — no public sign-up.** Access is a username and password; there is no
+way to register an account from outside. The first administrator is seeded on
+first start from `STRAW_ADMIN_USERNAME` and `STRAW_ADMIN_PASSWORD` (falling back
+to `STRAW_ADMIN_TOKEN` as the seed password if the password is unset, so the
+dashboard is never left with a blank credential). From the **Settings** page an
+admin can change their own password or username and add further administrators.
+
+Passwords are hashed with PBKDF2-HMAC-SHA256 (200k rounds, a per-user salt);
+login mints a random session token stored only as a SHA-256 hash, sent back as a
+Bearer token. Sessions last 7 days and are invalidated on password change.
+
+| Method | Path | What it does |
+|---|---|---|
+| POST | `/auth/login` | Username + password → session token |
+| POST | `/auth/logout` | End the current session |
+| GET | `/auth/me` | The signed-in admin |
+| POST | `/auth/password` | Change your password (needs current password) |
+| POST | `/auth/username` | Change your username (needs your password) |
+| GET | `/admins` | List administrators |
+| POST | `/admins` | Add an administrator |
+| DELETE | `/admins/{id}` | Remove one (the last admin can't be removed) |
+
+Admin-protected APIs accept either a Bearer session token or the legacy
+`X-Admin-Token` header, so existing automation keeps working.
 
 ## Account lifecycle
 

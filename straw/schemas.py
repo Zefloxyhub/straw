@@ -301,3 +301,37 @@ class DayPlanOut(BaseModel):
     batch_interval_minutes: int
     day_work_minutes: int
     exceeds_day_limit: bool
+
+
+# ---- admin auth ----------------------------------------------------------
+class LoginIn(BaseModel):
+    username: str
+    password: str
+
+
+class TokenOut(BaseModel):
+    token: str
+    username: str
+
+
+class AdminOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    username: str
+    created_at: UTCDateTime
+
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=8)
+
+
+class UsernameChange(BaseModel):
+    new_username: str = Field(min_length=1)
+    password: str
+
+
+class AddAdmin(BaseModel):
+    username: str = Field(min_length=1)
+    password: str = Field(min_length=8)

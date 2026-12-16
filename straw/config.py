@@ -17,6 +17,8 @@ class Settings:
     secret_key: str
     admin_token: str
     max_upload_bytes: int
+    admin_username: str = "admin"
+    admin_password: str = ""
     # Verification / platform login (all optional until a platform is wired up).
     verify_login_url: str = ""
     verify_flow: str = "password_login"
@@ -69,6 +71,8 @@ def get_settings() -> Settings:
         secret_key=_require("STRAW_SECRET_KEY"),
         admin_token=_require("STRAW_ADMIN_TOKEN"),
         max_upload_bytes=int(os.environ.get("STRAW_MAX_UPLOAD_BYTES", 5 * 1024 * 1024)),
+        admin_username=os.environ.get("STRAW_ADMIN_USERNAME", "admin").strip() or "admin",
+        admin_password=os.environ.get("STRAW_ADMIN_PASSWORD", "").strip(),
         verify_login_url=os.environ.get("STRAW_VERIFY_LOGIN_URL", "").strip(),
         verify_flow=os.environ.get("STRAW_VERIFY_FLOW", "password_login").strip() or "password_login",
         verify_email_selector=os.environ.get(
