@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from straw import __version__
 from straw.api.accounts import router as accounts_router
 from straw.api.config import router as config_router
+from straw.api.tasks import router as tasks_router
 from straw.api.works import router as works_router
 from straw.config import Settings, get_settings, platform_config, scrape_config
 from straw.db import init_db, make_engine, make_session_factory
@@ -68,6 +69,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(accounts_router, prefix="/api", tags=["accounts"])
     app.include_router(config_router, prefix="/api", tags=["config"])
     app.include_router(works_router, prefix="/api", tags=["works"])
+    app.include_router(tasks_router, prefix="/api", tags=["tasks"])
     return app
 
 

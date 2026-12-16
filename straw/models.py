@@ -306,3 +306,62 @@ class WorkScan(Base):
     error: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class TaskRunStatus(str, enum.Enum):
+    ACTIVE = "active"
+    DONE = "done"
+
+
+class TaskStatus(str, enum.Enum):
+    PENDING = "pending"
+    DONE = "done"
+
+
+class TaskRun(Base):
+    """One tasking pass: tracks shared out across the verified accounts."""
+
+    __tablename__ = "task_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    speaker_id: Mapped[int | None] = mapped_column(
+        ForeignKey("speakers.id"), nullable=True, index=True
+    )
+    status: Mapped[TaskRunStatus] = mapped_column(
+        _enum(TaskRunStatus), default=TaskRunStatus.ACTIVE, index=True
+    )
+    account_count: Mapped[int] = mapped_column(Integer, default=0)
+    track_count: Mapped[int] = mapped_column(Integer, default=0)
+    per_account: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    assignments: Mapped[list[TaskAssignment]] = relationship(
+        back_populates="run", cascade="all, delete-orphan", order_by="TaskAssignment.id"
+    )
+
+
+class TaskAssignment(Base):
+    """One track handed to one account. No account gets the same track twice in
+    a run (the same track may go to different accounts to keep counts even).
+    """
+
+    __tablename__ = "task_assignments"
+    __table_args__ = (
+        UniqueConstraint(
+            "run_id", "account_id", "work_item_id", name="uq_assignment_once_per_account"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("task_runs.id"), index=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), index=True)
+    work_item_id: Mapped[int] = mapped_column(ForeignKey("work_items.id"), index=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)  # order within the account
+    status: Mapped[TaskStatus] = mapped_column(
+        _enum(TaskStatus), default=TaskStatus.PENDING, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    run: Mapped[TaskRun] = relationship(back_populates="assignments")
+    account: Mapped[Account] = relationship()
+    work: Mapped[WorkItem] = relationship()

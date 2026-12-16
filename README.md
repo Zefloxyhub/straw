@@ -179,6 +179,35 @@ inside it. Removed works stay matched by URL, so a re-sync does not bring them
 back. `POST /api/works/{id}/restore` puts one back. Add `include_removed=true`
 to a works listing to see removed ones.
 
+## Tasker (sharing tracks across accounts)
+
+The tasker shares the saved **tracks** — singles and the tracks inside albums,
+EPs and compilations (removed ones excluded) — across the **verified accounts**:
+
+- With one verified account, every track goes to it.
+- With several, tracks are shared out so each account ends up with an equal
+  number (rounded up). The track list is cycled through to top up the counts, so
+  a track may go to more than one account — but **never to the same account
+  twice**.
+
+Example — 7 tracks, 3 accounts (track numbers are the per-speaker `ref_number`):
+
+```
+Account 1 -> 1, 4, 7
+Account 2 -> 2, 5, 1
+Account 3 -> 3, 6, 2
+```
+
+Each run is stored, so assignments can be executed and tracked later (every
+assignment has a `pending`/`done` status for the activity step to come).
+
+| Method | Path | What it does |
+|---|---|---|
+| POST | `/api/tasks` | Build a fresh assignment. Body: `{"speaker_id": null}` to limit to one speaker. 409 if no verified account, 422 if no tracks |
+| GET | `/api/tasks` | Task runs, newest first |
+| GET | `/api/tasks/{id}` | A run with its per-account breakdown and the track details |
+| GET | `/api/tasks/{id}/accounts/{account_id}` | The tracks assigned to one account |
+
 ## CSV format
 
 ```csv

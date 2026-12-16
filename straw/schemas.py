@@ -220,3 +220,50 @@ class WorksSummary(BaseModel):
     total_works: int
     removed: int
     last_synced: OptUTCDateTime
+
+
+# ---- tasker --------------------------------------------------------------
+from straw.models import TaskRunStatus, TaskStatus  # noqa: E402
+
+
+class TaskRunOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    speaker_id: int | None
+    status: TaskRunStatus
+    account_count: int
+    track_count: int
+    per_account: int
+    created_at: UTCDateTime
+
+
+class AssignedTrackOut(BaseModel):
+    """One track assigned to an account, with the track's details."""
+
+    assignment_id: int
+    position: int
+    status: TaskStatus
+    work_item_id: int
+    ref_number: int
+    kind: WorkKind
+    title: str
+    url: str
+
+
+class AccountPlanOut(BaseModel):
+    account_id: int
+    email: str
+    track_count: int
+    tracks: list[AssignedTrackOut]
+
+
+class TaskPlanOut(BaseModel):
+    run: TaskRunOut
+    accounts: list[AccountPlanOut]
+
+
+class CreateTaskRun(BaseModel):
+    speaker_id: int | None = Field(
+        default=None, description="Only this speaker's tracks (default: all speakers)"
+    )
