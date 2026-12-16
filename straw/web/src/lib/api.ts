@@ -7,6 +7,9 @@ import type {
   Admin,
   Config,
   DayPlan,
+  EnginePlan,
+  ExecutionRun,
+  ExecutionRunDetail,
   LoginResult,
   Me,
   TaskPlan,
@@ -158,4 +161,15 @@ export const api = {
     request<Config>("PUT", "/config", patch),
   schedule: (days = 7) => request<DayPlan[]>("GET", `/schedule?days=${days}`),
   day: (index: number) => request<DayPlan>("GET", `/schedule/day/${index}`),
+
+  // engine
+  enginePlan: (dayIndex = 0) =>
+    request<EnginePlan>("GET", `/engine/plan?day_index=${dayIndex}`),
+  engineRuns: () => request<ExecutionRun[]>("GET", "/engine/runs"),
+  engineRun: (id: number) =>
+    request<ExecutionRunDetail>("GET", "/engine/runs/" + id),
+  startEngineRun: (dayIndex = 0) =>
+    request<ExecutionRunDetail>("POST", "/engine/runs", { day_index: dayIndex }),
+  stopEngineRun: (id: number) =>
+    request<ExecutionRun>("POST", `/engine/runs/${id}/stop`),
 };

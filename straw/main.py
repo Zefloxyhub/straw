@@ -15,10 +15,17 @@ from straw.api.accounts import router as accounts_router
 from straw.api.auth import admins_router
 from straw.api.auth import router as auth_router
 from straw.api.config import router as config_router
+from straw.api.engine import router as engine_router
 from straw.api.schedule import router as schedule_router
 from straw.api.tasks import router as tasks_router
 from straw.api.works import router as works_router
-from straw.config import Settings, get_settings, platform_config, scrape_config
+from straw.config import (
+    Settings,
+    execution_config,
+    get_settings,
+    platform_config,
+    scrape_config,
+)
 from straw.db import init_db, make_engine, make_session_factory
 from straw.security import PasswordCipher
 from straw.services.accounts import AccountService
@@ -64,9 +71,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         return PlaywrightWorker(effective_platform(), scrape_config(settings))
 
+    def make_executor():
+        from straw.executor import PlaywrightExecutor
+
+        return PlaywrightExecutor(effective_platform(), execution_config(settings))
+
     # Tests and alternate platforms replace these factories.
     app.state.make_verifier = make_verifier
     app.state.make_worker = make_worker
+    app.state.make_executor = make_executor
 
     if settings.auto_sync_hours > 0:
         _start_auto_sync(app, settings.auto_sync_hours)
@@ -84,6 +97,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(works_router, prefix="/api", tags=["works"])
     app.include_router(tasks_router, prefix="/api", tags=["tasks"])
     app.include_router(schedule_router, prefix="/api", tags=["schedule"])
+    app.include_router(engine_router, prefix="/api", tags=["engine"])
     app.include_router(auth_router, prefix="/api", tags=["auth"])
     app.include_router(admins_router, prefix="/api", tags=["auth"])
 

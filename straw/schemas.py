@@ -335,3 +335,94 @@ class UsernameChange(BaseModel):
 class AddAdmin(BaseModel):
     username: str = Field(min_length=1)
     password: str = Field(min_length=8)
+
+
+# ---- execution engine ----------------------------------------------------
+from straw.models import ExecutionRunStatus, PlayStatus  # noqa: E402
+
+
+class ExecutionRunOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    task_run_id: int | None
+    day_index: int
+    status: ExecutionRunStatus
+    account_count: int
+    step_count: int
+    batch_count: int
+    note: str | None
+    created_at: UTCDateTime
+    started_at: OptUTCDateTime
+    finished_at: OptUTCDateTime
+
+
+class ExecutionStepOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    account_id: int
+    work_item_id: int
+    batch_index: int
+    position: int
+    email: str
+    ref_number: int
+    title: str
+    url: str
+    status: PlayStatus
+    error: str | None
+    started_at: OptUTCDateTime
+    finished_at: OptUTCDateTime
+
+
+class EngineAccountRun(BaseModel):
+    """One account's steps within a batch, for the live view."""
+
+    account_id: int
+    email: str
+    played: int
+    failed: int
+    total: int
+    steps: list[ExecutionStepOut]
+
+
+class EngineBatchRun(BaseModel):
+    batch_index: int
+    accounts: list[EngineAccountRun]
+
+
+class ExecutionRunDetail(BaseModel):
+    run: ExecutionRunOut
+    batches: list[EngineBatchRun]
+
+
+# ---- plan preview (no run yet) ------------------------------------------
+class PlannedTrackOut(BaseModel):
+    work_item_id: int
+    ref_number: int
+    title: str
+    url: str
+
+
+class PlannedAccountOut(BaseModel):
+    account_id: int
+    email: str
+    track_count: int
+    tracks: list[PlannedTrackOut]
+
+
+class PlannedBatchOut(BaseModel):
+    batch_index: int
+    accounts: list[PlannedAccountOut]
+
+
+class EnginePlanOut(BaseModel):
+    day_index: int
+    task_run_id: int | None
+    working_accounts: int
+    total_tracks: int
+    batches: list[PlannedBatchOut]
+
+
+class CreateEngineRun(BaseModel):
+    day_index: int = Field(default=0, ge=0)

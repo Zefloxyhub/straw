@@ -367,6 +367,77 @@ class TaskAssignment(Base):
     work: Mapped[WorkItem] = relationship()
 
 
+class ExecutionRunStatus(str, enum.Enum):
+    PENDING = "pending"    # created, not started
+    RUNNING = "running"    # batches are being worked
+    DONE = "done"          # every step finished
+    STOPPED = "stopped"    # halted by the admin before finishing
+    FAILED = "failed"      # the run itself could not proceed
+
+
+class PlayStatus(str, enum.Enum):
+    PENDING = "pending"    # not played yet
+    PLAYING = "playing"    # opened and playing right now
+    PLAYED = "played"      # confirmed by the played state on the page
+    FAILED = "failed"      # login/navigation failed, or no played state
+    SKIPPED = "skipped"    # the run stopped before reaching this step
+
+
+class ExecutionRun(Base):
+    """One run of the engine for a given rotation day: the scheduled accounts
+    each log in and play the tracks the tasker assigned to them, batch by batch.
+    """
+
+    __tablename__ = "execution_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    task_run_id: Mapped[int | None] = mapped_column(
+        ForeignKey("task_runs.id"), nullable=True, index=True
+    )
+    day_index: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[ExecutionRunStatus] = mapped_column(
+        _enum(ExecutionRunStatus), default=ExecutionRunStatus.PENDING, index=True
+    )
+    account_count: Mapped[int] = mapped_column(Integer, default=0)
+    step_count: Mapped[int] = mapped_column(Integer, default=0)
+    batch_count: Mapped[int] = mapped_column(Integer, default=0)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    steps: Mapped[list[ExecutionStep]] = relationship(
+        back_populates="run", cascade="all, delete-orphan", order_by="ExecutionStep.id"
+    )
+
+
+class ExecutionStep(Base):
+    """One track played by one account in one batch. Columns are denormalised
+    (email/title/url/ref_number) so the live view and history need no joins.
+    """
+
+    __tablename__ = "execution_steps"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("execution_runs.id"), index=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), index=True)
+    work_item_id: Mapped[int] = mapped_column(ForeignKey("work_items.id"), index=True)
+    batch_index: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)  # order within the account
+    email: Mapped[str] = mapped_column(Text, default="")
+    ref_number: Mapped[int] = mapped_column(Integer, default=0)
+    title: Mapped[str] = mapped_column(Text, default="")
+    url: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[PlayStatus] = mapped_column(
+        _enum(PlayStatus), default=PlayStatus.PENDING, index=True
+    )
+    error: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    run: Mapped[ExecutionRun] = relationship(back_populates="steps")
+
+
 class AdminUser(Base):
     """A dashboard administrator. Created by seeding or by another admin, never
     by public sign-up.

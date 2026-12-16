@@ -19,6 +19,7 @@ accent on near-black). Its sections are wired directly to the APIs below:
 | Works | catalogue summary, sync, kind filter, remove works |
 | Tasker | build and review the round-robin track assignments |
 | Schedule | rotation & timing settings with a 7-day preview |
+| Engine | run a day's work live and follow each account play its tracks |
 | Configuration | auth URL, work URL, worker account, auto-sync |
 | Settings | change your password / username, add more admins |
 
@@ -300,7 +301,44 @@ accounts, and `batch_size` can't exceed `workers_per_day`.
 
 Each day plan lists the batches with a start/end offset in minutes and flags
 when the batches would run past `day_work_minutes`. This is the plan the
-execution step (coming next) will follow.
+**execution engine** follows.
+
+## Execution engine (playing the assigned tracks)
+
+The engine takes a day's plan — the accounts the schedule puts on rotation,
+split into batches — and for each account plays the tracks the tasker assigned
+to it. Batch by batch, in order: a batch's accounts run together (each in its
+own browser session), every account logs in and plays its tracks, and the engine
+waits `batch_interval_minutes` between batches. Accounts not on today's rotation
+never run — they rest until a day they're scheduled again.
+
+Playback drives the platform's **own web player**, no API: for each track the
+engine opens the page, clicks play, lets it run for the configured dwell, pauses
+it, and confirms the play registered by the **played state on the page** (the
+same evidence-on-the-page approach as account verification). Optional like/follow
+interactions run only when their selector is set. It is configured with the
+`STRAW_PLAY_*` variables (see `.env.example`); until `STRAW_PLAY_SELECTOR` and
+`STRAW_PLAY_PLAYED_STATE_SELECTOR` are set, starting a run returns `503`.
+
+This is a disclosed demo / QA harness for driving real product actions on your
+own platform — it deliberately has no anti-detection or human-mimicking
+behaviour.
+
+A run records every track as a **step** with its own status (`pending` →
+`playing` → `played`, or `failed` / `skipped`), so the dashboard's Engine section
+can follow it live. An admin can **stop** a run; accounts finish the track in
+hand, and the rest of the run's steps are marked `skipped`.
+
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/api/engine/plan?day_index=0` | Preview a day's work (accounts, batches, tracks) without running it |
+| POST | `/api/engine/runs` | Create a run for `day_index` and work it in the background |
+| GET | `/api/engine/runs` | List runs, newest first |
+| GET | `/api/engine/runs/{id}` | One run: its batches, accounts and per-track steps |
+| POST | `/api/engine/runs/{id}/stop` | Ask a running run to stop after the current track |
+
+Creating a run is rejected when nobody is scheduled for the day (`409`) or there
+are no track assignments to play (`422`, build an assignment in the tasker first).
 
 ## CSV format
 

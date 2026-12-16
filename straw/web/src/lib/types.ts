@@ -107,6 +107,93 @@ export interface DayPlan {
   day_work_minutes: number;
 }
 
+// ---- execution engine ----------------------------------------------------
+
+export type ExecutionRunStatus =
+  | "pending"
+  | "running"
+  | "done"
+  | "stopped"
+  | "failed";
+
+export type PlayStatus = "pending" | "playing" | "played" | "failed" | "skipped";
+
+export interface ExecutionRun {
+  id: number;
+  task_run_id: number | null;
+  day_index: number;
+  status: ExecutionRunStatus;
+  account_count: number;
+  step_count: number;
+  batch_count: number;
+  note: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface ExecutionStep {
+  id: number;
+  account_id: number;
+  work_item_id: number;
+  batch_index: number;
+  position: number;
+  email: string;
+  ref_number: number;
+  title: string;
+  url: string;
+  status: PlayStatus;
+  error: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface EngineAccountRun {
+  account_id: number;
+  email: string;
+  played: number;
+  failed: number;
+  total: number;
+  steps: ExecutionStep[];
+}
+
+export interface EngineBatchRun {
+  batch_index: number;
+  accounts: EngineAccountRun[];
+}
+
+export interface ExecutionRunDetail {
+  run: ExecutionRun;
+  batches: EngineBatchRun[];
+}
+
+export interface PlannedTrack {
+  work_item_id: number;
+  ref_number: number;
+  title: string;
+  url: string;
+}
+
+export interface PlannedAccount {
+  account_id: number;
+  email: string;
+  track_count: number;
+  tracks: PlannedTrack[];
+}
+
+export interface PlannedBatch {
+  batch_index: number;
+  accounts: PlannedAccount[];
+}
+
+export interface EnginePlan {
+  day_index: number;
+  task_run_id: number | null;
+  working_accounts: number;
+  total_tracks: number;
+  batches: PlannedBatch[];
+}
+
 export interface Admin {
   id: number;
   username: string;

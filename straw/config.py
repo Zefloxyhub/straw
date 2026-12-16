@@ -56,6 +56,14 @@ class Settings:
     # Auto-sync every N hours (0 disables; the dashboard Sync button always works)
     auto_sync_hours: int = 0
 
+    # Execution engine: playing an assigned track on the platform.
+    play_selector: str = ""
+    play_pause_selector: str = ""
+    play_played_state_selector: str = ""   # proves playback started ("played state")
+    play_like_selector: str = ""
+    play_follow_selector: str = ""
+    play_dwell_seconds: int = 15
+
 
 def _require(name: str) -> str:
     value = os.environ.get(name, "").strip()
@@ -114,6 +122,12 @@ def get_settings() -> Settings:
         work_singles_label=os.environ.get("STRAW_WORK_SINGLES_LABEL", "Singles and EPs"),
         work_compilations_label=os.environ.get("STRAW_WORK_COMPILATIONS_LABEL", "Compilations"),
         auto_sync_hours=int(os.environ.get("STRAW_AUTO_SYNC_HOURS", 0)),
+        play_selector=os.environ.get("STRAW_PLAY_SELECTOR", "").strip(),
+        play_pause_selector=os.environ.get("STRAW_PLAY_PAUSE_SELECTOR", "").strip(),
+        play_played_state_selector=os.environ.get("STRAW_PLAY_PLAYED_STATE_SELECTOR", "").strip(),
+        play_like_selector=os.environ.get("STRAW_PLAY_LIKE_SELECTOR", "").strip(),
+        play_follow_selector=os.environ.get("STRAW_PLAY_FOLLOW_SELECTOR", "").strip(),
+        play_dwell_seconds=int(os.environ.get("STRAW_PLAY_DWELL_SECONDS", 15)),
     )
 
 
@@ -162,4 +176,17 @@ def scrape_config(settings: "Settings") -> "ScrapeConfig":
         title_selector=settings.work_title_selector,
         drill_down_albums=settings.work_drill_down_albums,
         loaded_selector=settings.work_loaded_selector,
+    )
+
+
+def execution_config(settings: "Settings") -> "ExecutionConfig":
+    from straw.executor import ExecutionConfig
+
+    return ExecutionConfig(
+        play_selector=settings.play_selector,
+        pause_selector=settings.play_pause_selector,
+        played_state_selector=settings.play_played_state_selector,
+        like_selector=settings.play_like_selector,
+        follow_selector=settings.play_follow_selector,
+        dwell_seconds=settings.play_dwell_seconds,
     )

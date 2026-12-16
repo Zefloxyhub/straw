@@ -8,6 +8,7 @@ import { Accounts } from "./sections/Accounts";
 import { Works } from "./sections/Works";
 import { Tasker } from "./sections/Tasker";
 import { Schedule } from "./sections/Schedule";
+import { Engine } from "./sections/Engine";
 import { Configuration } from "./sections/Configuration";
 import { Settings } from "./sections/Settings";
 
@@ -17,6 +18,7 @@ type SectionId =
   | "works"
   | "tasker"
   | "schedule"
+  | "engine"
   | "config"
   | "settings";
 
@@ -34,8 +36,9 @@ const SECTIONS: SectionDef[] = [
   { id: "works", num: "03", label: "Works", title: "Works", lede: "The speaker's catalogue — albums, singles, episodes and their tracks." },
   { id: "tasker", num: "04", label: "Tasker", title: "Tasker", lede: "Share every track across the verified accounts, evenly and without repeats." },
   { id: "schedule", num: "05", label: "Schedule", title: "Schedule", lede: "Who works each day, how they batch, and for how long." },
-  { id: "config", num: "06", label: "Config", title: "Configuration", lede: "Where to log in, which profile to list, and which account does the listing." },
-  { id: "settings", num: "07", label: "Settings", title: "Settings", lede: "Your credentials and the administrators who can reach this surface." },
+  { id: "engine", num: "06", label: "Engine", title: "Engine", lede: "Run a day's work live — each account plays its assigned tracks, batch by batch." },
+  { id: "config", num: "07", label: "Config", title: "Configuration", lede: "Where to log in, which profile to list, and which account does the listing." },
+  { id: "settings", num: "08", label: "Settings", title: "Settings", lede: "Your credentials and the administrators who can reach this surface." },
 ];
 
 type Auth = "checking" | "out" | "in";
@@ -150,6 +153,9 @@ function Shell({
       break;
     case "schedule":
       body = <Schedule />;
+      break;
+    case "engine":
+      body = <Engine />;
       break;
     case "config":
       body = <Configuration />;
