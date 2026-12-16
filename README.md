@@ -7,9 +7,10 @@ scheduling the daily rotation — all driven from a single dark, dramatic
 
 ## Dashboard and admin access
 
-The backend serves a single-page dashboard (no build step — plain HTML, CSS and
-JS under `straw/web/`) at the application root. Its sections are wired directly
-to the APIs below:
+The backend serves a single-page **control dashboard** at the application root —
+a React + TypeScript app built with Vite, with an editorial / brutalist-luxe
+look (serif display type, hairline rules, oversized numerals, one vermillion
+accent on near-black). Its sections are wired directly to the APIs below:
 
 | Section | Backed by |
 |---|---|
@@ -45,6 +46,21 @@ Bearer token. Sessions last 7 days and are invalidated on password change.
 
 Admin-protected APIs accept either a Bearer session token or the legacy
 `X-Admin-Token` header, so existing automation keeps working.
+
+### Building the dashboard
+
+The dashboard source lives in `straw/web/` (Vite + React + TypeScript). The
+compiled output in `straw/web/dist/` is committed, so the backend serves the
+dashboard out of the box with no Node toolchain at runtime. To change the UI:
+
+```bash
+cd straw/web
+npm install
+npm run dev     # local dev server on :5173, proxies /api to :8000
+npm run build   # type-check + emit straw/web/dist (commit the result)
+```
+
+The backend serves `straw/web/dist` when present, falling back to `straw/web/`.
 
 ## Account lifecycle
 

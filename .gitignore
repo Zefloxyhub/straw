@@ -5,3 +5,9 @@ __pycache__/
 .env
 *.db
 .pytest_cache/
+
+# Frontend (Vite/React/TS). node_modules is not committed; the built
+# dashboard in straw/web/dist IS committed so the backend can serve it.
+straw/web/node_modules/
+straw/web/.vite/
+*.tsbuildinfo

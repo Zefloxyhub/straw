@@ -87,8 +87,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth_router, prefix="/api", tags=["auth"])
     app.include_router(admins_router, prefix="/api", tags=["auth"])
 
-    web_dir = Path(__file__).parent / "web"
-    if web_dir.is_dir():
+    # The dashboard is a Vite/React build; serve the compiled assets from
+    # web/dist (fall back to web/ for an unbuilt checkout). Mounted last so
+    # /api/* and /health win.
+    web_root = Path(__file__).parent / "web"
+    web_dir = web_root / "dist"
+    if not web_dir.is_dir():
+        web_dir = web_root
+    if (web_dir / "index.html").is_file():
         app.mount("/", StaticFiles(directory=str(web_dir), html=True), name="web")
     return app
 
