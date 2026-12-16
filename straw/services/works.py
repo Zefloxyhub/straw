@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from straw.config import Settings
 from straw.models import (
     Account,
     AccountStatus,
@@ -25,6 +26,7 @@ from straw.models import (
     utcnow,
 )
 from straw.security import PasswordCipher
+from straw.services.config_store import WORKER_ACCOUNT_ID, ConfigStore
 from straw.worker import ScrapedItem, Worker, WorkerError
 
 # Scans run one at a time so per-speaker numbering stays consistent.
@@ -35,20 +37,42 @@ class NoVerifiedAccountError(Exception):
     pass
 
 
+class WorkNotFoundError(LookupError):
+    pass
+
+
 class WorksService:
-    def __init__(self, session: Session, cipher: PasswordCipher) -> None:
+    def __init__(self, session: Session, cipher: PasswordCipher, settings: Settings) -> None:
         self.session = session
         self.cipher = cipher
+        self.settings = settings
+        self.config = ConfigStore(session, settings)
 
     # ---- running the worker ---------------------------------------------
-    def pick_account(self) -> Account | None:
-        """One verified account (the earliest verified), used to log in."""
+    def _earliest_verified(self) -> Account | None:
         return self.session.scalars(
             select(Account)
             .where(Account.status == AccountStatus.VERIFIED)
             .order_by(Account.verified_at, Account.id)
             .limit(1)
         ).first()
+
+    def pick_account(self) -> Account | None:
+        """The verified account the worker uses, kept consistent across runs.
+
+        A chosen account is remembered in configuration and reused while it is
+        still verified; otherwise one is chosen and stored.
+        """
+        stored = self.config.get(WORKER_ACCOUNT_ID)
+        if stored.isdigit():
+            account = self.session.get(Account, int(stored))
+            if account is not None and account.status is AccountStatus.VERIFIED:
+                return account
+        account = self._earliest_verified()
+        if account is not None:
+            self.config.set(WORKER_ACCOUNT_ID, str(account.id))
+            self.session.commit()
+        return account
 
     def get_or_create_speaker(self, profile_url: str) -> Speaker:
         speaker = self.session.scalar(
@@ -152,6 +176,7 @@ class WorksService:
         self,
         speaker_id: int | None = None,
         kind: WorkKind | None = None,
+        include_removed: bool = False,
         limit: int = 100,
         offset: int = 0,
     ) -> tuple[list[WorkItem], int]:
@@ -160,6 +185,8 @@ class WorksService:
             filters.append(WorkItem.speaker_id == speaker_id)
         if kind is not None:
             filters.append(WorkItem.kind == kind)
+        if not include_removed:
+            filters.append(WorkItem.removed.is_(False))
         items = self.session.scalars(
             select(WorkItem).where(*filters)
             .order_by(WorkItem.speaker_id, WorkItem.ref_number)
@@ -170,6 +197,64 @@ class WorksService:
 
     def get_work(self, work_id: int) -> WorkItem | None:
         return self.session.get(WorkItem, work_id)
+
+    def set_removed(self, work_id: int, removed: bool) -> WorkItem:
+        """Remove a work from our list (or restore it). Not deleted from the
+        platform. Removing an album/compilation also removes the tracks in it;
+        restoring it restores them.
+        """
+        work = self.session.get(WorkItem, work_id)
+        if work is None:
+            raise WorkNotFoundError(f"Work {work_id} not found")
+        self._mark(work, removed)
+        children = self.session.scalars(
+            select(WorkItem).where(WorkItem.parent_id == work.id)
+        ).all()
+        for child in children:
+            self._mark(child, removed)
+        self.session.commit()
+        return work
+
+    def _mark(self, work: WorkItem, removed: bool) -> None:
+        work.removed = removed
+        work.removed_at = utcnow() if removed else None
+
+    def summary(self, speaker_id: int | None = None) -> dict:
+        """Category counts over the active (not removed) works."""
+        base = [WorkItem.removed.is_(False)]
+        if speaker_id is not None:
+            base.append(WorkItem.speaker_id == speaker_id)
+
+        def count(*extra) -> int:
+            return self.session.scalar(
+                select(func.count(WorkItem.id)).where(*base, *extra)
+            ) or 0
+
+        singles = count(WorkItem.kind == WorkKind.TRACK, WorkItem.parent_id.is_(None))
+        album_tracks = count(WorkItem.kind == WorkKind.TRACK, WorkItem.parent_id.is_not(None))
+        removed_total = self.session.scalar(
+            select(func.count(WorkItem.id)).where(
+                WorkItem.removed.is_(True),
+                *( [WorkItem.speaker_id == speaker_id] if speaker_id is not None else [] ),
+            )
+        ) or 0
+        scan_filter = [WorkScan.status == WorkScanStatus.COMPLETED]
+        if speaker_id is not None:
+            scan_filter.append(WorkScan.speaker_id == speaker_id)
+        last_synced = self.session.scalar(
+            select(func.max(WorkScan.completed_at)).where(*scan_filter)
+        )
+        return {
+            "albums": count(WorkItem.kind == WorkKind.ALBUM),
+            "compilations": count(WorkItem.kind == WorkKind.COMPILATION),
+            "episodes": count(WorkItem.kind == WorkKind.EPISODE),
+            "singles": singles,
+            "album_tracks": album_tracks,
+            "total_tracks": singles + album_tracks,
+            "total_works": count(),
+            "removed": removed_total,
+            "last_synced": last_synced,
+        }
 
     def list_scans(self, limit: int = 50, offset: int = 0) -> list[WorkScan]:
         return list(
@@ -185,13 +270,14 @@ class WorksService:
 def run_scan_job(
     factory: "sessionmaker[Session]",
     cipher: PasswordCipher,
+    settings: Settings,
     worker: Worker,
     work_url: str,
     scan_id: int,
 ) -> None:
     """Background job: run a scan into an existing scan row."""
     with factory() as session:
-        service = WorksService(session, cipher)
+        service = WorksService(session, cipher, settings)
         scan = session.get(WorkScan, scan_id)
         if scan is None:
             return

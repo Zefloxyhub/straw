@@ -54,6 +54,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.make_verifier = make_verifier
     app.state.make_worker = make_worker
 
+    if settings.auto_sync_hours > 0:
+        _start_auto_sync(app, settings.auto_sync_hours)
+
     # Finish any upload that was interrupted (e.g. by a restart) before its checks ran.
     with app.state.session_factory() as session:
         AccountService(session, app.state.cipher).process_pending()
@@ -66,3 +69,42 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(config_router, prefix="/api", tags=["config"])
     app.include_router(works_router, prefix="/api", tags=["works"])
     return app
+
+
+def _start_auto_sync(app: FastAPI, hours: int) -> None:
+    """Re-sync every known speaker every `hours` hours, so new tracks/albums the
+    artist adds are picked up without a manual Sync. The dashboard Sync button
+    triggers a scan on demand regardless of this.
+    """
+    import threading
+    import time
+
+    from straw.models import WorkScan, WorkScanStatus
+    from straw.services.works import WorksService, run_scan_job
+
+    interval = hours * 3600
+
+    def loop() -> None:
+        while True:
+            time.sleep(interval)
+            try:
+                worker = app.state.make_worker()
+            except Exception:
+                continue  # login not configured yet
+            with app.state.session_factory() as session:
+                speakers = WorksService(
+                    session, app.state.cipher, app.state.settings
+                ).list_speakers()
+                urls = [sp.profile_url for sp in speakers]
+            for url in urls:
+                with app.state.session_factory() as session:
+                    scan = WorkScan(work_url=url, status=WorkScanStatus.RUNNING)
+                    session.add(scan)
+                    session.commit()
+                    scan_id = scan.id
+                run_scan_job(
+                    app.state.session_factory, app.state.cipher,
+                    app.state.settings, worker, url, scan_id,
+                )
+
+    threading.Thread(target=loop, daemon=True, name="straw-auto-sync").start()

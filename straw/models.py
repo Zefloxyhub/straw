@@ -214,9 +214,14 @@ class Configuration(Base):
 
 class WorkKind(str, enum.Enum):
     ALBUM = "album"
-    TRACK = "track"      # a single, or a track inside an album
+    TRACK = "track"            # a single, or a track inside an album/compilation
     EPISODE = "episode"
+    COMPILATION = "compilation"
     OTHER = "other"
+
+
+# Kinds that are opened to list the tracks inside them.
+CONTAINER_KINDS = {WorkKind.ALBUM, WorkKind.COMPILATION}
 
 
 class Speaker(Base):
@@ -258,6 +263,11 @@ class WorkItem(Base):
         ForeignKey("work_scans.id"), nullable=True
     )
     position: Mapped[int] = mapped_column(Integer, default=0)
+    # Soft removal: the admin can drop a work from our list without it being
+    # gone from the platform. Removed works stay in the table (matched by URL on
+    # re-sync so they are not re-added) but are left out of the active list.
+    removed: Mapped[bool] = mapped_column(default=False, index=True)
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     speaker: Mapped[Speaker] = relationship(back_populates="works")

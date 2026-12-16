@@ -16,8 +16,9 @@ from straw.models import Configuration
 # Known configuration keys. The dashboard config page edits these.
 AUTH_URL = "auth_url"      # platform login URL (defaults to STRAW_VERIFY_LOGIN_URL)
 WORK_URL = "work_url"      # the speaker profile the worker lists
+WORKER_ACCOUNT_ID = "worker_account_id"  # the verified account the worker uses
 
-KNOWN_KEYS = (AUTH_URL, WORK_URL)
+KNOWN_KEYS = (AUTH_URL, WORK_URL, WORKER_ACCOUNT_ID)
 
 
 class ConfigStore:

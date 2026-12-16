@@ -146,10 +146,38 @@ items.
 | GET | `/api/works` | Saved works; filter by `speaker_id`, `kind` (album/track/episode); page with `limit`, `offset` |
 | GET | `/api/works/{id}` | One work |
 | GET | `/api/works/speakers` / `/api/works/speakers/{id}` | Speakers scanned |
+| GET | `/api/works/summary` | Category counts (albums, singles, album tracks, total tracks, ...) |
+| DELETE | `/api/works/{id}` | Remove a work from our list (keeps platform intact; cascades to album tracks) |
+| POST | `/api/works/{id}/restore` | Restore a removed work |
 
-Each work carries `ref_number` (per speaker), `kind`, `url`, and `parent_id`
-(set for a track found inside an album). The page selectors are configurable
-(`STRAW_WORK_*`) and tuned once the real profile URL is available.
+Each work carries `ref_number` (per speaker), `kind`, `url`, `parent_id` (set
+for a track found inside an album/compilation) and `removed`.
+
+**Discography tabs.** When the profile groups releases under tabs (Albums /
+Singles and EPs / Compilations), the worker clicks each tab, reads the releases
+shown, and opens albums and compilations to list the tracks inside. Set
+`STRAW_WORK_ITEM_SELECTOR` (a release card) and the tab labels to enable this;
+otherwise it reads static per-kind selectors. Selectors are tuned once the real
+profile URL is available.
+
+**One consistent account.** The worker uses one verified account, chosen once
+and remembered (`worker_account_id` in configuration) so the same account runs
+every sync. An admin can pin a specific account via `PUT /api/config`.
+
+**Sync.** `POST /api/works/scan` is the Sync action. Set `STRAW_AUTO_SYNC_HOURS`
+(e.g. 24) to also re-sync every known speaker on a timer, so new tracks or
+albums the artist adds are picked up automatically. Re-syncing matches by URL:
+existing works keep their number, nothing is duplicated.
+
+**Counts.** `GET /api/works/summary` returns albums, compilations, episodes,
+singles, album tracks, total tracks (singles + album tracks), total works, how
+many are removed, and when the last sync completed.
+
+**Removing works.** `DELETE /api/works/{id}` takes a work off our list without
+touching the platform; removing an album/compilation also removes the tracks
+inside it. Removed works stay matched by URL, so a re-sync does not bring them
+back. `POST /api/works/{id}/restore` puts one back. Add `include_removed=true`
+to a works listing to see removed ones.
 
 ## CSV format
 

@@ -6,6 +6,7 @@ from cryptography.fernet import Fernet
 
 from straw.db import init_db, make_engine, make_session_factory
 from straw.models import AccountStatus, WorkKind, WorkScanStatus
+from straw.config import Settings
 from straw.security import PasswordCipher
 from straw.services.accounts import AccountService
 from straw.services.works import NoVerifiedAccountError, WorksService
@@ -21,8 +22,9 @@ def ctx(tmp_path):
     init_db(engine)
     session = make_session_factory(engine)()
     cipher = PasswordCipher(Fernet.generate_key().decode())
+    settings = Settings(database_url="x", secret_key="y", admin_token="z", max_upload_bytes=1)
     accounts = AccountService(session, cipher)
-    works = WorksService(session, cipher)
+    works = WorksService(session, cipher, settings)
     yield accounts, works
     session.close()
 
@@ -139,3 +141,114 @@ def test_filter_works_by_kind(ctx):
     works.run_scan(MockWorker(_zest_items()), PROFILE)
     albums, n = works.list_works(kind=WorkKind.ALBUM)
     assert n == 2 and all(w.kind is WorkKind.ALBUM for w in albums)
+
+
+# ---- sticky worker account ------------------------------------------------
+
+def test_worker_account_is_consistent(ctx):
+    accounts, works = ctx
+    first = _verified_account(accounts, "a@gmail.com")
+    second = _verified_account(accounts, "b@gmail.com")
+    # First pick remembers the account; later picks return the same one even
+    # though another verified account also exists.
+    chosen = works.pick_account()
+    assert works.pick_account().id == chosen.id
+    assert works.config.get("worker_account_id") == str(chosen.id)
+    # It is the earliest verified (a), not b.
+    assert chosen.id == first.id and second.id != chosen.id
+
+
+def test_admin_can_pin_worker_account(ctx):
+    accounts, works = ctx
+    _verified_account(accounts, "a@gmail.com")
+    second = _verified_account(accounts, "b@gmail.com")
+    works.config.set("worker_account_id", str(second.id))
+    works.session.commit()
+    assert works.pick_account().id == second.id
+
+
+# ---- removing works from our list -----------------------------------------
+
+def test_remove_work_excludes_it(ctx):
+    accounts, works = ctx
+    _verified_account(accounts)
+    works.run_scan(MockWorker(_zest_items()), PROFILE)
+    items, _ = works.list_works()
+    single = next(w for w in items if w.url == f"{PROFILE}/track/s1")
+
+    works.set_removed(single.id, True)
+    active, total = works.list_works()
+    assert total == 6 and single.id not in {w.id for w in active}
+    # Still present if we ask for removed ones.
+    assert total == 6
+    all_items, all_total = works.list_works(include_removed=True)
+    assert all_total == 7
+
+
+def test_removing_album_cascades_to_its_tracks(ctx):
+    accounts, works = ctx
+    _verified_account(accounts)
+    works.run_scan(MockWorker(_zest_items()), PROFILE)
+    items, _ = works.list_works()
+    album = next(w for w in items if w.url == f"{PROFILE}/album/a1")
+
+    works.set_removed(album.id, True)
+    active, _ = works.list_works()
+    urls = {w.url for w in active}
+    # Album One and its two tracks are gone from the active list.
+    assert f"{PROFILE}/album/a1" not in urls
+    assert f"{PROFILE}/track/a1t1" not in urls
+    assert f"{PROFILE}/track/a1t2" not in urls
+    # Album Two and its track remain.
+    assert f"{PROFILE}/album/a2" in urls
+
+    # Restore brings the album and its tracks back.
+    works.set_removed(album.id, False)
+    urls = {w.url for w in works.list_works()[0]}
+    assert f"{PROFILE}/track/a1t1" in urls
+
+
+def test_removed_work_stays_removed_after_rescan(ctx):
+    accounts, works = ctx
+    _verified_account(accounts)
+    works.run_scan(MockWorker(_zest_items()), PROFILE)
+    single = next(w for w in works.list_works()[0] if w.url == f"{PROFILE}/track/s1")
+    removed_ref = single.ref_number
+    works.set_removed(single.id, True)
+
+    scan = works.run_scan(MockWorker(_zest_items()), PROFILE)
+    assert scan.items_new == 0  # nothing re-added
+    active_urls = {w.url for w in works.list_works()[0]}
+    assert f"{PROFILE}/track/s1" not in active_urls  # did not come back
+    # And its number was not reused by anything else.
+    assert all(w.ref_number != removed_ref for w in works.list_works()[0])
+
+
+# ---- summary counts -------------------------------------------------------
+
+def test_summary_counts_by_category(ctx):
+    accounts, works = ctx
+    _verified_account(accounts)
+    works.run_scan(MockWorker(_zest_items()), PROFILE)
+    s = works.summary()
+    assert s["albums"] == 2
+    assert s["episodes"] == 1
+    assert s["singles"] == 1          # standalone single
+    assert s["album_tracks"] == 3     # tracks inside the two albums
+    assert s["total_tracks"] == 4     # singles + album tracks
+    assert s["total_works"] == 7
+    assert s["removed"] == 0
+    assert s["last_synced"] is not None
+
+
+def test_summary_reflects_removals(ctx):
+    accounts, works = ctx
+    _verified_account(accounts)
+    works.run_scan(MockWorker(_zest_items()), PROFILE)
+    album = next(w for w in works.list_works()[0] if w.url == f"{PROFILE}/album/a1")
+    works.set_removed(album.id, True)  # removes album + its 2 tracks
+    s = works.summary()
+    assert s["albums"] == 1
+    assert s["album_tracks"] == 1
+    assert s["total_tracks"] == 2
+    assert s["removed"] == 3

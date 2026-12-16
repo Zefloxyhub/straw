@@ -36,10 +36,10 @@ def _verify_an_account(client):
 # ---- config page ----------------------------------------------------------
 
 def test_config_defaults_then_update(client):
-    assert client.get("/api/config").json() == {"auth_url": "", "work_url": ""}
+    assert client.get("/api/config").json() == {"auth_url": "", "work_url": "", "worker_account_id": ""}
     r = client.put("/api/config", json={"work_url": PROFILE, "auth_url": "https://zest.test/login"})
     assert r.status_code == 200
-    assert r.json() == {"auth_url": "https://zest.test/login", "work_url": PROFILE}
+    assert r.json() == {"auth_url": "https://zest.test/login", "work_url": PROFILE, "worker_account_id": ""}
     # Persisted across requests.
     assert client.get("/api/config").json()["work_url"] == PROFILE
 
@@ -125,3 +125,53 @@ def test_worker_endpoints_require_admin(anon_client):
     assert anon_client.post("/api/works/scan").status_code == 401
     assert anon_client.get("/api/works").status_code == 401
     assert anon_client.get("/api/works/scans").status_code == 401
+
+
+def test_summary_endpoint(client):
+    _verify_an_account(client)
+    client.put("/api/config", json={"work_url": PROFILE})
+    client.post("/api/works/scan")
+    s = client.get("/api/works/summary").json()
+    assert s["albums"] == 1 and s["episodes"] == 1
+    assert s["singles"] == 1 and s["album_tracks"] == 1 and s["total_tracks"] == 2
+    assert s["total_works"] == 4 and s["removed"] == 0
+
+
+def test_remove_and_restore_work(client):
+    _verify_an_account(client)
+    client.put("/api/config", json={"work_url": PROFILE})
+    client.post("/api/works/scan")
+    works = client.get("/api/works").json()["items"]
+    single = next(w for w in works if w["kind"] == "track" and w["parent_id"] is None)
+
+    r = client.delete(f"/api/works/{single['id']}")
+    assert r.status_code == 200 and r.json()["removed"] is True
+    assert client.get("/api/works").json()["total"] == 3          # hidden
+    assert client.get("/api/works", params={"include_removed": "true"}).json()["total"] == 4
+
+    r2 = client.post(f"/api/works/{single['id']}/restore")
+    assert r2.status_code == 200 and r2.json()["removed"] is False
+    assert client.get("/api/works").json()["total"] == 4
+
+
+def test_remove_album_hides_its_tracks(client):
+    _verify_an_account(client)
+    client.put("/api/config", json={"work_url": PROFILE})
+    client.post("/api/works/scan")
+    album = next(w for w in client.get("/api/works").json()["items"] if w["kind"] == "album")
+    client.delete(f"/api/works/{album['id']}")
+    s = client.get("/api/works/summary").json()
+    assert s["albums"] == 0 and s["album_tracks"] == 0 and s["removed"] == 2
+
+
+def test_remove_missing_work_404(client):
+    assert client.delete("/api/works/9999").status_code == 404
+    assert client.post("/api/works/9999/restore").status_code == 404
+
+
+def test_worker_account_shown_in_config(client):
+    _verify_an_account(client)
+    client.put("/api/config", json={"work_url": PROFILE})
+    client.post("/api/works/scan")
+    # After a scan, the chosen worker account is recorded in config.
+    assert client.get("/api/config").json()["worker_account_id"] != ""

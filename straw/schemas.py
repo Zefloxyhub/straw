@@ -142,11 +142,13 @@ class StartVerification(BaseModel):
 class ConfigOut(BaseModel):
     auth_url: str
     work_url: str
+    worker_account_id: str
 
 
 class ConfigUpdate(BaseModel):
     auth_url: str | None = None
     work_url: str | None = None
+    worker_account_id: str | None = None
 
 
 # ---- works ---------------------------------------------------------------
@@ -173,6 +175,7 @@ class WorkItemOut(BaseModel):
     kind: WorkKind
     parent_id: int | None
     position: int
+    removed: bool
     created_at: UTCDateTime
 
 
@@ -205,3 +208,15 @@ class StartScan(BaseModel):
     work_url: str | None = Field(
         default=None, description="Override the configured work URL for this run"
     )
+
+
+class WorksSummary(BaseModel):
+    albums: int
+    compilations: int
+    episodes: int
+    singles: int = Field(description="Standalone tracks (not inside an album)")
+    album_tracks: int = Field(description="Tracks found inside albums/compilations")
+    total_tracks: int = Field(description="singles + album_tracks")
+    total_works: int
+    removed: int
+    last_synced: OptUTCDateTime

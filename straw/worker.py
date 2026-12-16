@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 from urllib.parse import urljoin
 
-from straw.models import WorkKind
+from straw.models import CONTAINER_KINDS, WorkKind
 from straw.verifier import PlatformConfig, perform_login
 
 
@@ -29,23 +29,45 @@ class ScrapedItem:
 
 
 @dataclass(frozen=True)
+class CategoryConfig:
+    """A discography tab to click (e.g. "Albums") and the kind it yields."""
+
+    label: str
+    kind: WorkKind
+    drill: bool = False  # open each item and list the tracks inside it
+
+
+@dataclass(frozen=True)
 class ScrapeConfig:
-    """CSS selectors for reading a speaker's profile. Platform-specific; tuned
-    against the real page once the work URL is available.
+    """How to read a speaker's profile. Platform-specific; tuned against the
+    real page once the work URL is available.
+
+    Two modes:
+
+    * category mode — click each discography tab (Albums / Singles and EPs /
+      Compilations) and read the cards shown (``categories`` + ``item_selector``);
+    * static mode — read fixed per-kind selectors on one page.
+
+    Category mode is used when ``categories`` and ``item_selector`` are set.
     """
 
-    # Per-kind selectors for the links/cards on the profile page.
+    # --- category mode ---
+    categories: tuple[CategoryConfig, ...] = ()
+    item_selector: str = ""        # a release card/link shown under a tab
+    container_track_selector: str = ""  # tracks inside an opened album/compilation
+    # --- static mode ---
     album_selector: str = ""
     track_selector: str = ""
     episode_selector: str = ""
-    # Optional child selector for the title inside an item (else the item text).
-    title_selector: str = ""
-    # Albums: open each and list its tracks with this selector.
-    drill_down_albums: bool = True
     album_track_selector: str = ""
-    # Signal that the profile actually loaded (so an empty list isn't mistaken
-    # for a lost session). Optional.
-    loaded_selector: str = ""
+    # --- shared ---
+    title_selector: str = ""       # title inside an item (else the item text)
+    drill_down_albums: bool = True
+    loaded_selector: str = ""      # proves the profile loaded (optional)
+
+    @property
+    def category_mode(self) -> bool:
+        return bool(self.categories and self.item_selector)
 
 
 class WorkerError(RuntimeError):
@@ -103,9 +125,12 @@ class PlaywrightWorker:
             if self.scrape.loaded_selector and not _visible(page, self.scrape.loaded_selector):
                 raise WorkerError("work page did not load (loaded_selector not found)")
 
-            items = self._list_profile(page, work_url)
-            if self.scrape.drill_down_albums and self.scrape.album_track_selector:
-                items += self._list_album_tracks(page, items)
+            if self.scrape.category_mode:
+                items = self._list_categories(page, work_url)
+            else:
+                items = self._list_profile(page, work_url)
+                if self.scrape.drill_down_albums and self.scrape.album_track_selector:
+                    items += self._list_album_tracks(page, items, self.scrape.album_track_selector)
             return items
 
     def _list_profile(self, page, base_url: str) -> list[ScrapedItem]:
@@ -120,28 +145,54 @@ class PlaywrightWorker:
             out += _collect(page, selector, kind, base_url, self.scrape.title_selector)
         return out
 
-    def _list_album_tracks(self, page, items: list[ScrapedItem]) -> list[ScrapedItem]:
-        tracks: list[ScrapedItem] = []
-        albums = [it for it in items if it.kind is WorkKind.ALBUM]
-        for album in albums:
-            page.goto(album.url, wait_until="domcontentloaded")
+    def _list_categories(self, page, base_url: str) -> list[ScrapedItem]:
+        """Click each discography tab, read its cards, then drill containers."""
+        items: list[ScrapedItem] = []
+        drill_parents: list[ScrapedItem] = []
+        for cat in self.scrape.categories:
+            if not _click_optional(page, cat.label):
+                continue  # tab not present for this speaker
             _settle(page)
-            for t in _collect(
-                page, self.scrape.album_track_selector, WorkKind.TRACK, album.url,
-                self.scrape.title_selector,
-            ):
+            cards = _collect(
+                page, self.scrape.item_selector, cat.kind, base_url,
+                self.scrape.title_selector, visible_only=True,
+            )
+            items += cards
+            if cat.drill:
+                drill_parents += cards
+        if self.scrape.container_track_selector:
+            items += self._list_album_tracks(
+                page, drill_parents, self.scrape.container_track_selector
+            )
+        return items
+
+    def _list_album_tracks(self, page, parents, track_selector: str) -> list[ScrapedItem]:
+        tracks: list[ScrapedItem] = []
+        containers = [it for it in parents if it.kind in CONTAINER_KINDS]
+        for parent in containers:
+            page.goto(parent.url, wait_until="domcontentloaded")
+            _settle(page)
+            for t in _collect(page, track_selector, WorkKind.TRACK, parent.url,
+                              self.scrape.title_selector):
                 tracks.append(
-                    ScrapedItem(WorkKind.TRACK, t.url, t.title, parent_url=album.url)
+                    ScrapedItem(WorkKind.TRACK, t.url, t.title, parent_url=parent.url)
                 )
         return tracks
 
 
-def _collect(page, selector: str, kind: WorkKind, base_url: str, title_selector: str):
+def _collect(page, selector: str, kind: WorkKind, base_url: str, title_selector: str,
+             visible_only: bool = False):
     items: list[ScrapedItem] = []
     seen: set[str] = set()
     locator = page.locator(selector)
     for i in range(locator.count()):
         el = locator.nth(i)
+        if visible_only:
+            try:
+                if not el.is_visible():
+                    continue
+            except Exception:
+                continue
         href = _href(el)
         if not href:
             continue
@@ -190,3 +241,21 @@ def _visible(page, selector: str) -> bool:
         return page.locator(selector).first.is_visible()
     except Exception:
         return False
+
+
+def _click_optional(page, label: str) -> bool:
+    """Click a tab/button whose text is exactly ``label``; return False if absent."""
+    for getter in (
+        lambda: page.get_by_role("button", name=label, exact=True),
+        lambda: page.get_by_role("tab", name=label, exact=True),
+        lambda: page.get_by_role("link", name=label, exact=True),
+        lambda: page.get_by_text(label, exact=True),
+    ):
+        try:
+            loc = getter().first
+            if loc.count() and loc.is_visible():
+                loc.click()
+                return True
+        except Exception:
+            continue
+    return False

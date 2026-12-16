@@ -45,6 +45,14 @@ class Settings:
     work_album_track_selector: str = ""
     work_drill_down_albums: bool = True
     work_loaded_selector: str = ""
+    # Discography category tabs (click to reveal; empty item selector => static mode)
+    work_item_selector: str = ""
+    work_container_track_selector: str = ""
+    work_albums_label: str = "Albums"
+    work_singles_label: str = "Singles and EPs"
+    work_compilations_label: str = "Compilations"
+    # Auto-sync every N hours (0 disables; the dashboard Sync button always works)
+    auto_sync_hours: int = 0
 
 
 def _require(name: str) -> str:
@@ -96,6 +104,12 @@ def get_settings() -> Settings:
         work_album_track_selector=os.environ.get("STRAW_WORK_ALBUM_TRACK_SELECTOR", "").strip(),
         work_drill_down_albums=os.environ.get("STRAW_WORK_DRILL_DOWN_ALBUMS", "true").lower() != "false",
         work_loaded_selector=os.environ.get("STRAW_WORK_LOADED_SELECTOR", "").strip(),
+        work_item_selector=os.environ.get("STRAW_WORK_ITEM_SELECTOR", "").strip(),
+        work_container_track_selector=os.environ.get("STRAW_WORK_CONTAINER_TRACK_SELECTOR", "").strip(),
+        work_albums_label=os.environ.get("STRAW_WORK_ALBUMS_LABEL", "Albums"),
+        work_singles_label=os.environ.get("STRAW_WORK_SINGLES_LABEL", "Singles and EPs"),
+        work_compilations_label=os.environ.get("STRAW_WORK_COMPILATIONS_LABEL", "Compilations"),
+        auto_sync_hours=int(os.environ.get("STRAW_AUTO_SYNC_HOURS", 0)),
     )
 
 
@@ -125,14 +139,23 @@ def platform_config(settings: "Settings") -> "PlatformConfig":
 
 
 def scrape_config(settings: "Settings") -> "ScrapeConfig":
-    from straw.worker import ScrapeConfig
+    from straw.models import WorkKind
+    from straw.worker import CategoryConfig, ScrapeConfig
 
+    categories = (
+        CategoryConfig(settings.work_albums_label, WorkKind.ALBUM, drill=True),
+        CategoryConfig(settings.work_singles_label, WorkKind.TRACK, drill=False),
+        CategoryConfig(settings.work_compilations_label, WorkKind.COMPILATION, drill=True),
+    )
     return ScrapeConfig(
+        categories=categories,
+        item_selector=settings.work_item_selector,
+        container_track_selector=settings.work_container_track_selector,
         album_selector=settings.work_album_selector,
         track_selector=settings.work_track_selector,
         episode_selector=settings.work_episode_selector,
+        album_track_selector=settings.work_album_track_selector,
         title_selector=settings.work_title_selector,
         drill_down_albums=settings.work_drill_down_albums,
-        album_track_selector=settings.work_album_track_selector,
         loaded_selector=settings.work_loaded_selector,
     )

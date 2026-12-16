@@ -12,17 +12,18 @@ from straw.schemas import (
     WorkItemOut,
     WorkList,
     WorkScanOut,
+    WorksSummary,
 )
 from straw.security import PasswordCipher
 from straw.services.config_store import WORK_URL, ConfigStore
-from straw.services.works import WorksService, run_scan_job
+from straw.services.works import WorksService, WorkNotFoundError, run_scan_job
 from straw.verifier import VerifierNotConfigured
 
 router = APIRouter(prefix="/works", dependencies=[Depends(require_admin)])
 
 
 def _service(request: Request, session) -> WorksService:
-    return WorksService(session, request.app.state.cipher)
+    return WorksService(session, request.app.state.cipher, request.app.state.settings)
 
 
 @router.post("/scan", response_model=WorkScanOut, status_code=status.HTTP_202_ACCEPTED)
@@ -63,6 +64,7 @@ def start_scan(
         run_scan_job,
         request.app.state.session_factory,
         request.app.state.cipher,
+        request.app.state.settings,
         worker,
         work_url,
         scan_id,
@@ -101,16 +103,27 @@ def get_speaker(speaker_id: int, request: Request, session=Depends(get_session))
     return speaker
 
 
+@router.get("/summary", response_model=WorksSummary)
+def works_summary(
+    request: Request, speaker_id: int | None = None, session=Depends(get_session)
+):
+    """Category counts: albums, compilations, singles, album tracks, total tracks."""
+    return _service(request, session).summary(speaker_id)
+
+
 @router.get("", response_model=WorkList)
 def list_works(
     request: Request,
     speaker_id: int | None = None,
     kind: WorkKind | None = None,
+    include_removed: bool = Query(default=False, description="Include works removed from our list"),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     session=Depends(get_session),
 ):
-    items, total = _service(request, session).list_works(speaker_id, kind, limit, offset)
+    items, total = _service(request, session).list_works(
+        speaker_id, kind, include_removed, limit, offset
+    )
     return WorkList(total=total, limit=limit, offset=offset, items=items)
 
 
@@ -120,3 +133,22 @@ def get_work(work_id: int, request: Request, session=Depends(get_session)):
     if work is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Work not found")
     return work
+
+
+@router.delete("/{work_id}", response_model=WorkItemOut)
+def remove_work(work_id: int, request: Request, session=Depends(get_session)):
+    """Remove a work from our saved list (it stays on the platform). Removing an
+    album/compilation also removes the tracks inside it. Survives a re-sync."""
+    try:
+        return _service(request, session).set_removed(work_id, True)
+    except WorkNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+
+
+@router.post("/{work_id}/restore", response_model=WorkItemOut)
+def restore_work(work_id: int, request: Request, session=Depends(get_session)):
+    """Put a previously removed work back on our list."""
+    try:
+        return _service(request, session).set_removed(work_id, False)
+    except WorkNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
