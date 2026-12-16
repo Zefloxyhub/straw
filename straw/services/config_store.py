@@ -18,16 +18,36 @@ AUTH_URL = "auth_url"      # platform login URL (defaults to STRAW_VERIFY_LOGIN_
 WORK_URL = "work_url"      # the speaker profile the worker lists
 WORKER_ACCOUNT_ID = "worker_account_id"  # the verified account the worker uses
 
-KNOWN_KEYS = (AUTH_URL, WORK_URL, WORKER_ACCOUNT_ID)
+STRING_KEYS = (AUTH_URL, WORK_URL, WORKER_ACCOUNT_ID)
+
+# Daily rotation / batching / timing (edited on the config page).
+WORKERS_PER_DAY = "workers_per_day"              # how many accounts work each day
+BATCH_SIZE = "batch_size"                        # how many run together at once
+BATCH_INTERVAL_MINUTES = "batch_interval_minutes"  # gap between batches
+ACCOUNT_WORK_MINUTES = "account_work_minutes"    # how long one account works
+BATCH_WORK_MINUTES = "batch_work_minutes"        # how long one batch works
+DAY_WORK_MINUTES = "day_work_minutes"            # how long the whole day's work lasts
+
+INT_DEFAULTS: dict[str, int] = {
+    WORKERS_PER_DAY: 0,
+    BATCH_SIZE: 1,
+    BATCH_INTERVAL_MINUTES: 0,
+    ACCOUNT_WORK_MINUTES: 0,
+    BATCH_WORK_MINUTES: 0,
+    DAY_WORK_MINUTES: 0,
+}
+INT_KEYS = tuple(INT_DEFAULTS)
+
+KNOWN_KEYS = STRING_KEYS + INT_KEYS
 
 
 class ConfigStore:
-    def __init__(self, session: Session, settings: Settings) -> None:
+    def __init__(self, session: Session, settings: Settings | None = None) -> None:
         self.session = session
         self.settings = settings
 
     def _default(self, key: str) -> str:
-        if key == AUTH_URL:
+        if key == AUTH_URL and self.settings is not None:
             return self.settings.verify_login_url
         return ""
 
@@ -52,5 +72,17 @@ class ConfigStore:
                 self.set(key, value)
         self.session.commit()
 
+    def get_int(self, key: str) -> int:
+        row = self.session.get(Configuration, key)
+        if row is not None and row.value != "":
+            try:
+                return int(row.value)
+            except ValueError:
+                pass
+        return INT_DEFAULTS.get(key, 0)
+
+    def ints(self) -> dict[str, int]:
+        return {key: self.get_int(key) for key in INT_KEYS}
+
     def as_dict(self) -> dict[str, str]:
-        return {key: self.get(key) for key in KNOWN_KEYS}
+        return {key: self.get(key) for key in STRING_KEYS}

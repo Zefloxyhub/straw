@@ -36,10 +36,12 @@ def _verify_an_account(client):
 # ---- config page ----------------------------------------------------------
 
 def test_config_defaults_then_update(client):
-    assert client.get("/api/config").json() == {"auth_url": "", "work_url": "", "worker_account_id": ""}
+    cfg = client.get("/api/config").json()
+    assert cfg["auth_url"] == "" and cfg["work_url"] == "" and cfg["worker_account_id"] == ""
+    assert cfg["workers_per_day"] == 0 and cfg["batch_size"] == 1
     r = client.put("/api/config", json={"work_url": PROFILE, "auth_url": "https://zest.test/login"})
     assert r.status_code == 200
-    assert r.json() == {"auth_url": "https://zest.test/login", "work_url": PROFILE, "worker_account_id": ""}
+    assert r.json()["auth_url"] == "https://zest.test/login" and r.json()["work_url"] == PROFILE
     # Persisted across requests.
     assert client.get("/api/config").json()["work_url"] == PROFILE
 
@@ -175,3 +177,46 @@ def test_worker_account_shown_in_config(client):
     client.post("/api/works/scan")
     # After a scan, the chosen worker account is recorded in config.
     assert client.get("/api/config").json()["worker_account_id"] != ""
+
+
+# ---- scheduling config + schedule preview ---------------------------------
+
+def test_set_scheduling_requires_valid_worker_count(client):
+    _verify_an_account(client)  # 1 verified account
+    # workers_per_day cannot exceed verified count
+    r = client.put("/api/config", json={"workers_per_day": 3})
+    assert r.status_code == 422
+    # 1 is allowed
+    assert client.put("/api/config", json={"workers_per_day": 1}).status_code == 200
+
+
+def test_batch_size_cannot_exceed_workers_per_day(client):
+    for i in range(2):
+        aid = client.post("/api/accounts", json={"email": f"v{i}@gmail.com", "password": "correct-password"}).json()["id"]
+        client.post(f"/api/accounts/{aid}/verify")
+    client.put("/api/config", json={"workers_per_day": 2})
+    assert client.put("/api/config", json={"batch_size": 3}).status_code == 422
+    assert client.put("/api/config", json={"batch_size": 2}).status_code == 200
+
+
+def test_schedule_preview_rotates(client):
+    for i in range(4):
+        aid = client.post("/api/accounts", json={"email": f"v{i}@gmail.com", "password": "correct-password"}).json()["id"]
+        client.post(f"/api/accounts/{aid}/verify")
+    client.put("/api/config", json={"workers_per_day": 2, "batch_size": 1})
+
+    preview = client.get("/api/schedule", params={"days": 3}).json()
+    assert len(preview) == 3
+    day0, day1, day2 = preview
+    assert day0["account_ids"] == day2["account_ids"]      # rotation wraps
+    assert day0["account_ids"] != day1["account_ids"]
+    assert len(day0["account_ids"]) == 2
+    assert len(day0["batches"]) == 2                        # batch_size 1
+
+    one = client.get("/api/schedule/day/1").json()
+    assert one["day_index"] == 1 and one["account_ids"] == day1["account_ids"]
+
+
+def test_schedule_requires_admin(anon_client):
+    assert anon_client.get("/api/schedule").status_code == 401
+    assert anon_client.get("/api/schedule/day/0").status_code == 401

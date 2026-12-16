@@ -208,6 +208,41 @@ assignment has a `pending`/`done` status for the activity step to come).
 | GET | `/api/tasks/{id}` | A run with its per-account breakdown and the track details |
 | GET | `/api/tasks/{id}/accounts/{account_id}` | The tracks assigned to one account |
 
+## Daily rotation, batching and timing
+
+The admin sets, on the configuration page, how the verified accounts work each
+day:
+
+| Setting | Meaning |
+|---|---|
+| `workers_per_day` | How many accounts work each day (0 … number of verified accounts) |
+| `batch_size` | How many of the day's workers run together at once (1 … `workers_per_day`) |
+| `batch_interval_minutes` | Gap between one batch finishing and the next starting |
+| `account_work_minutes` | How long one account works |
+| `batch_work_minutes` | How long one batch works |
+| `day_work_minutes` | How long the whole day's work lasts |
+
+**Rotation.** Each day takes the next `workers_per_day` accounts, cycling through
+all of them. With 4 verified accounts and 2 per day:
+
+```
+Day 0 -> accounts 1, 2      Day 2 -> accounts 1, 2
+Day 1 -> accounts 3, 4      Day 3 -> accounts 3, 4
+```
+
+Settings are validated: `workers_per_day` can't exceed the number of verified
+accounts, and `batch_size` can't exceed `workers_per_day`.
+
+| Method | Path | What it does |
+|---|---|---|
+| GET/PUT | `/api/config` | Read/update the settings above (plus auth URL, work URL, worker account) |
+| GET | `/api/schedule?start_day=0&days=7` | Preview the rotation over several days |
+| GET | `/api/schedule/day/{day_index}` | One day: the accounts, their batches and a minute-by-minute timeline |
+
+Each day plan lists the batches with a start/end offset in minutes and flags
+when the batches would run past `day_work_minutes`. This is the plan the
+execution step (coming next) will follow.
+
 ## CSV format
 
 ```csv

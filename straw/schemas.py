@@ -143,12 +143,25 @@ class ConfigOut(BaseModel):
     auth_url: str
     work_url: str
     worker_account_id: str
+    # daily rotation / batching / timing
+    workers_per_day: int
+    batch_size: int
+    batch_interval_minutes: int
+    account_work_minutes: int
+    batch_work_minutes: int
+    day_work_minutes: int
 
 
 class ConfigUpdate(BaseModel):
     auth_url: str | None = None
     work_url: str | None = None
     worker_account_id: str | None = None
+    workers_per_day: int | None = Field(default=None, ge=0)
+    batch_size: int | None = Field(default=None, ge=1)
+    batch_interval_minutes: int | None = Field(default=None, ge=0)
+    account_work_minutes: int | None = Field(default=None, ge=0)
+    batch_work_minutes: int | None = Field(default=None, ge=0)
+    day_work_minutes: int | None = Field(default=None, ge=0)
 
 
 # ---- works ---------------------------------------------------------------
@@ -267,3 +280,24 @@ class CreateTaskRun(BaseModel):
     speaker_id: int | None = Field(
         default=None, description="Only this speaker's tracks (default: all speakers)"
     )
+
+
+# ---- schedule ------------------------------------------------------------
+class BatchPlanOut(BaseModel):
+    index: int
+    account_ids: list[int]
+    start_offset_minutes: int
+    end_offset_minutes: int
+
+
+class DayPlanOut(BaseModel):
+    day_index: int
+    workers_per_day: int = Field(description="Effective (clamped to verified count)")
+    batch_size: int
+    account_ids: list[int]
+    batches: list[BatchPlanOut]
+    account_work_minutes: int
+    batch_work_minutes: int
+    batch_interval_minutes: int
+    day_work_minutes: int
+    exceeds_day_limit: bool
