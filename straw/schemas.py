@@ -150,6 +150,13 @@ class ConfigOut(BaseModel):
     account_work_minutes: int
     batch_work_minutes: int
     day_work_minutes: int
+    # execution-engine playback (drives the platform's own web player)
+    play_selector: str
+    play_pause_selector: str
+    play_played_state_selector: str
+    play_like_selector: str
+    play_follow_selector: str
+    play_dwell_seconds: int
 
 
 class ConfigUpdate(BaseModel):
@@ -162,6 +169,13 @@ class ConfigUpdate(BaseModel):
     account_work_minutes: int | None = Field(default=None, ge=0)
     batch_work_minutes: int | None = Field(default=None, ge=0)
     day_work_minutes: int | None = Field(default=None, ge=0)
+    # execution-engine playback
+    play_selector: str | None = None
+    play_pause_selector: str | None = None
+    play_played_state_selector: str | None = None
+    play_like_selector: str | None = None
+    play_follow_selector: str | None = None
+    play_dwell_seconds: int | None = Field(default=None, ge=0)
 
 
 # ---- works ---------------------------------------------------------------

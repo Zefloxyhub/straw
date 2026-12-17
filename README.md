@@ -316,9 +316,13 @@ Playback drives the platform's **own web player**, no API: for each track the
 engine opens the page, clicks play, lets it run for the configured dwell, pauses
 it, and confirms the play registered by the **played state on the page** (the
 same evidence-on-the-page approach as account verification). Optional like/follow
-interactions run only when their selector is set. It is configured with the
-`STRAW_PLAY_*` variables (see `.env.example`); until `STRAW_PLAY_SELECTOR` and
-`STRAW_PLAY_PLAYED_STATE_SELECTOR` are set, starting a run returns `503`.
+interactions run only when their selector is set.
+
+The playback selectors are edited on the dashboard's **Configuration** page
+(Playback — execution engine), so they can be tuned live without a restart. The
+`STRAW_PLAY_*` environment variables (see `.env.example`) serve as first-run
+defaults for those same settings. Until the play button and the played-state
+selectors are set — the two required ones — starting a run returns `503`.
 
 This is a disclosed demo / QA harness for driving real product actions on your
 own platform — it deliberately has no anti-detection or human-mimicking

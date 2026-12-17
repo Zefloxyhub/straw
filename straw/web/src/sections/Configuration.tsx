@@ -10,6 +10,15 @@ interface Bundle {
   verified: AccountList;
 }
 
+interface Play {
+  play_selector: string;
+  play_played_state_selector: string;
+  play_pause_selector: string;
+  play_like_selector: string;
+  play_follow_selector: string;
+  play_dwell_seconds: number;
+}
+
 export function Configuration() {
   const toast = useToast();
   const data = useAsync<Bundle>(async () => {
@@ -24,13 +33,24 @@ export function Configuration() {
   const [work, setWork] = useState("");
   const [acct, setAcct] = useState("");
   const [saveErr, setSaveErr] = useState("");
+  const [play, setPlay] = useState<Play | null>(null);
+  const [playErr, setPlayErr] = useState("");
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
     if (data.data && !ready) {
-      setAuth(data.data.cfg.auth_url);
-      setWork(data.data.cfg.work_url);
-      setAcct(data.data.cfg.worker_account_id);
+      const c = data.data.cfg;
+      setAuth(c.auth_url);
+      setWork(c.work_url);
+      setAcct(c.worker_account_id);
+      setPlay({
+        play_selector: c.play_selector,
+        play_played_state_selector: c.play_played_state_selector,
+        play_pause_selector: c.play_pause_selector,
+        play_like_selector: c.play_like_selector,
+        play_follow_selector: c.play_follow_selector,
+        play_dwell_seconds: c.play_dwell_seconds,
+      });
       setReady(true);
     }
   }, [data.data, ready]);
@@ -50,8 +70,55 @@ export function Configuration() {
     }
   }
 
-  if (data.loading || !ready) return <Loading />;
+  async function savePlay(e: React.FormEvent) {
+    e.preventDefault();
+    if (!play) return;
+    setPlayErr("");
+    try {
+      await api.saveConfig(play);
+      toast.ok("Playback configuration saved");
+    } catch (ex) {
+      setPlayErr((ex as Error).message);
+    }
+  }
+
+  if (data.loading || !ready || !play) return <Loading />;
   if (data.error || !data.data) return <ErrLine>{data.error}</ErrLine>;
+
+  const PLAY_FIELDS: Array<{
+    key: keyof Omit<Play, "play_dwell_seconds">;
+    label: string;
+    placeholder: string;
+    required?: boolean;
+  }> = [
+    {
+      key: "play_selector",
+      label: "Play button",
+      placeholder: 'button[aria-label="Play"]',
+      required: true,
+    },
+    {
+      key: "play_played_state_selector",
+      label: "Played-state element — proves playback started",
+      placeholder: 'button[aria-label="Pause"]',
+      required: true,
+    },
+    {
+      key: "play_pause_selector",
+      label: "Pause button (optional)",
+      placeholder: 'button[aria-label="Pause"]',
+    },
+    {
+      key: "play_like_selector",
+      label: "Like button (optional)",
+      placeholder: 'button[aria-label="Like"]',
+    },
+    {
+      key: "play_follow_selector",
+      label: "Follow button (optional)",
+      placeholder: 'button[aria-label="Follow"]',
+    },
+  ];
 
   return (
     <div className="spread">
@@ -91,6 +158,46 @@ export function Configuration() {
             Save configuration <span className="arrow">→</span>
           </button>
           <ErrLine>{saveErr}</ErrLine>
+        </form>
+      </Block>
+
+      <Block
+        title="Playback — execution engine"
+        note="CSS selectors for the platform's own web player. The engine clicks Play, lets a track run for the dwell, then confirms it by the played-state element. Until the first two are set, starting a run is refused."
+      >
+        <form onSubmit={savePlay} style={{ maxWidth: "640px" }}>
+          {PLAY_FIELDS.map((f) => (
+            <label className="field" key={f.key}>
+              <span>
+                {f.label}
+                {f.required ? <em className="req"> · required</em> : null}
+              </span>
+              <input
+                value={play[f.key]}
+                onChange={(e) => setPlay({ ...play, [f.key]: e.target.value })}
+                placeholder={f.placeholder}
+                spellCheck={false}
+              />
+            </label>
+          ))}
+          <label className="field" style={{ maxWidth: "260px" }}>
+            <span>Dwell — seconds a track plays</span>
+            <input
+              type="number"
+              min={0}
+              value={play.play_dwell_seconds}
+              onChange={(e) =>
+                setPlay({
+                  ...play,
+                  play_dwell_seconds: Math.max(0, Number(e.target.value)),
+                })
+              }
+            />
+          </label>
+          <button className="btn btn--primary" type="submit">
+            Save playback <span className="arrow">→</span>
+          </button>
+          <ErrLine>{playErr}</ErrLine>
         </form>
       </Block>
     </div>

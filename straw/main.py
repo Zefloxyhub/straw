@@ -21,7 +21,6 @@ from straw.api.tasks import router as tasks_router
 from straw.api.works import router as works_router
 from straw.config import (
     Settings,
-    execution_config,
     get_settings,
     platform_config,
     scrape_config,
@@ -71,10 +70,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         return PlaywrightWorker(effective_platform(), scrape_config(settings))
 
+    def effective_execution_config():
+        """Playback config with the selectors from the configuration page
+        (each falling back to its STRAW_PLAY_* environment default)."""
+        from straw.executor import ExecutionConfig
+        from straw.services.config_store import (
+            PLAY_DWELL_SECONDS,
+            PLAY_FOLLOW_SELECTOR,
+            PLAY_LIKE_SELECTOR,
+            PLAY_PAUSE_SELECTOR,
+            PLAY_PLAYED_STATE_SELECTOR,
+            PLAY_SELECTOR,
+            ConfigStore,
+        )
+
+        with app.state.session_factory() as session:
+            store = ConfigStore(session, settings)
+            return ExecutionConfig(
+                play_selector=store.get(PLAY_SELECTOR),
+                pause_selector=store.get(PLAY_PAUSE_SELECTOR),
+                played_state_selector=store.get(PLAY_PLAYED_STATE_SELECTOR),
+                like_selector=store.get(PLAY_LIKE_SELECTOR),
+                follow_selector=store.get(PLAY_FOLLOW_SELECTOR),
+                dwell_seconds=store.get_int(PLAY_DWELL_SECONDS),
+            )
+
     def make_executor():
         from straw.executor import PlaywrightExecutor
 
-        return PlaywrightExecutor(effective_platform(), execution_config(settings))
+        return PlaywrightExecutor(effective_platform(), effective_execution_config())
 
     # Tests and alternate platforms replace these factories.
     app.state.make_verifier = make_verifier

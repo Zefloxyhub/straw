@@ -225,3 +225,65 @@ def test_engine_requires_admin(anon_client):
     assert anon_client.get("/api/engine/plan").status_code == 401
     assert anon_client.post("/api/engine/runs", json={"day_index": 0}).status_code == 401
     assert anon_client.get("/api/engine/runs").status_code == 401
+
+
+# ---- playback config comes from the dashboard -----------------------------
+
+
+def test_play_selectors_round_trip_through_config(app):
+    """The play selectors are editable on the config page (empty by default
+    with no STRAW_PLAY_* env), and persist."""
+    c = TestClient(app)
+    c.headers["X-Admin-Token"] = ADMIN_TOKEN
+
+    cfg = c.get("/api/config").json()
+    assert cfg["play_selector"] == ""
+    assert cfg["play_played_state_selector"] == ""
+    assert cfg["play_dwell_seconds"] == 15  # Settings default
+
+    r = c.put(
+        "/api/config",
+        json={
+            "play_selector": "button.play",
+            "play_played_state_selector": ".is-playing",
+            "play_pause_selector": "button.pause",
+            "play_dwell_seconds": 8,
+        },
+    )
+    assert r.status_code == 200, r.text
+    saved = r.json()
+    assert saved["play_selector"] == "button.play"
+    assert saved["play_played_state_selector"] == ".is-playing"
+    assert saved["play_pause_selector"] == "button.pause"
+    assert saved["play_dwell_seconds"] == 8
+    # survives a re-read
+    assert c.get("/api/config").json()["play_selector"] == "button.play"
+
+
+def test_make_executor_uses_dashboard_selectors(app):
+    """With the auth URL and play selectors set on the config page, the real
+    executor factory builds a configured PlaywrightExecutor (no 503)."""
+    from straw.executor import ExecutorNotConfigured, PlaywrightExecutor
+
+    c = TestClient(app)
+    c.headers["X-Admin-Token"] = ADMIN_TOKEN
+
+    # nothing configured yet -> the factory refuses
+    with pytest.raises(ExecutorNotConfigured):
+        app.state.make_executor()
+
+    c.put(
+        "/api/config",
+        json={
+            "auth_url": "https://zest.test/login",
+            "play_selector": "button.play",
+            "play_played_state_selector": ".is-playing",
+            "play_dwell_seconds": 5,
+        },
+    )
+    ex = app.state.make_executor()
+    assert isinstance(ex, PlaywrightExecutor)
+    assert ex.play.configured
+    assert ex.play.play_selector == "button.play"
+    assert ex.play.played_state_selector == ".is-playing"
+    assert ex.play.dwell_seconds == 5

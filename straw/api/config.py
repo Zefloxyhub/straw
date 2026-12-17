@@ -19,7 +19,7 @@ def _store(request: Request, session) -> ConfigStore:
 
 
 def _full(store: ConfigStore) -> dict:
-    return {**store.as_dict(), **store.ints()}
+    return {**store.as_dict(), **store.ints(), **store.play_config()}
 
 
 @router.get("", response_model=ConfigOut)

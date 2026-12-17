@@ -88,6 +88,13 @@ export interface Config {
   account_work_minutes: number;
   batch_work_minutes: number;
   day_work_minutes: number;
+  // execution-engine playback (drives the platform's own web player)
+  play_selector: string;
+  play_pause_selector: string;
+  play_played_state_selector: string;
+  play_like_selector: string;
+  play_follow_selector: string;
+  play_dwell_seconds: number;
 }
 
 export interface BatchPlan {
