@@ -76,6 +76,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         from straw.executor import ExecutionConfig
         from straw.services.config_store import (
             PLAY_DWELL_SECONDS,
+            PLAY_FAVOURITE_SELECTOR,
             PLAY_FOLLOW_SELECTOR,
             PLAY_LIKE_SELECTOR,
             PLAY_PAUSE_SELECTOR,
@@ -91,6 +92,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 pause_selector=store.get(PLAY_PAUSE_SELECTOR),
                 played_state_selector=store.get(PLAY_PLAYED_STATE_SELECTOR),
                 like_selector=store.get(PLAY_LIKE_SELECTOR),
+                favourite_selector=store.get(PLAY_FAVOURITE_SELECTOR),
                 follow_selector=store.get(PLAY_FOLLOW_SELECTOR),
                 dwell_seconds=store.get_int(PLAY_DWELL_SECONDS),
             )

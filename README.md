@@ -315,8 +315,8 @@ never run — they rest until a day they're scheduled again.
 Playback drives the platform's **own web player**, no API: for each track the
 engine opens the page, clicks play, lets it run for the configured dwell, pauses
 it, and confirms the play registered by the **played state on the page** (the
-same evidence-on-the-page approach as account verification). Optional like/follow
-interactions run only when their selector is set.
+same evidence-on-the-page approach as account verification). Optional
+like / favourite / follow interactions run only when their selector is set.
 
 The playback selectors are edited on the dashboard's **Configuration** page
 (Playback — execution engine), so they can be tuned live without a restart. The

@@ -53,6 +53,7 @@ class ExecutionConfig:
     played_state_selector: str = ""
     # Optional product interactions; skipped when their selector is empty.
     like_selector: str = ""
+    favourite_selector: str = ""
     follow_selector: str = ""
     dwell_seconds: int = 15
 
@@ -212,6 +213,8 @@ class PlaywrightExecutor:
             # optional product interactions
             if cfg.like_selector:
                 _click_optional(page, cfg.like_selector)
+            if cfg.favourite_selector:
+                _click_optional(page, cfg.favourite_selector)
             if cfg.follow_selector:
                 _click_optional(page, cfg.follow_selector)
             if played:

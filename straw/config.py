@@ -61,6 +61,7 @@ class Settings:
     play_pause_selector: str = ""
     play_played_state_selector: str = ""   # proves playback started ("played state")
     play_like_selector: str = ""
+    play_favourite_selector: str = ""
     play_follow_selector: str = ""
     play_dwell_seconds: int = 15
 
@@ -126,6 +127,7 @@ def get_settings() -> Settings:
         play_pause_selector=os.environ.get("STRAW_PLAY_PAUSE_SELECTOR", "").strip(),
         play_played_state_selector=os.environ.get("STRAW_PLAY_PLAYED_STATE_SELECTOR", "").strip(),
         play_like_selector=os.environ.get("STRAW_PLAY_LIKE_SELECTOR", "").strip(),
+        play_favourite_selector=os.environ.get("STRAW_PLAY_FAVOURITE_SELECTOR", "").strip(),
         play_follow_selector=os.environ.get("STRAW_PLAY_FOLLOW_SELECTOR", "").strip(),
         play_dwell_seconds=int(os.environ.get("STRAW_PLAY_DWELL_SECONDS", 15)),
     )
@@ -187,6 +189,7 @@ def execution_config(settings: "Settings") -> "ExecutionConfig":
         pause_selector=settings.play_pause_selector,
         played_state_selector=settings.play_played_state_selector,
         like_selector=settings.play_like_selector,
+        favourite_selector=settings.play_favourite_selector,
         follow_selector=settings.play_follow_selector,
         dwell_seconds=settings.play_dwell_seconds,
     )

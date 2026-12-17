@@ -26,6 +26,7 @@ PLAY_SELECTOR = "play_selector"
 PLAY_PAUSE_SELECTOR = "play_pause_selector"
 PLAY_PLAYED_STATE_SELECTOR = "play_played_state_selector"
 PLAY_LIKE_SELECTOR = "play_like_selector"
+PLAY_FAVOURITE_SELECTOR = "play_favourite_selector"
 PLAY_FOLLOW_SELECTOR = "play_follow_selector"
 
 PLAY_STRING_KEYS = (
@@ -33,6 +34,7 @@ PLAY_STRING_KEYS = (
     PLAY_PAUSE_SELECTOR,
     PLAY_PLAYED_STATE_SELECTOR,
     PLAY_LIKE_SELECTOR,
+    PLAY_FAVOURITE_SELECTOR,
     PLAY_FOLLOW_SELECTOR,
 )
 
@@ -43,6 +45,7 @@ _STRING_ENV_DEFAULTS: dict[str, str] = {
     PLAY_PAUSE_SELECTOR: "play_pause_selector",
     PLAY_PLAYED_STATE_SELECTOR: "play_played_state_selector",
     PLAY_LIKE_SELECTOR: "play_like_selector",
+    PLAY_FAVOURITE_SELECTOR: "play_favourite_selector",
     PLAY_FOLLOW_SELECTOR: "play_follow_selector",
 }
 

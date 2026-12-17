@@ -15,6 +15,7 @@ interface Play {
   play_played_state_selector: string;
   play_pause_selector: string;
   play_like_selector: string;
+  play_favourite_selector: string;
   play_follow_selector: string;
   play_dwell_seconds: number;
 }
@@ -48,6 +49,7 @@ export function Configuration() {
         play_played_state_selector: c.play_played_state_selector,
         play_pause_selector: c.play_pause_selector,
         play_like_selector: c.play_like_selector,
+        play_favourite_selector: c.play_favourite_selector,
         play_follow_selector: c.play_follow_selector,
         play_dwell_seconds: c.play_dwell_seconds,
       });
@@ -112,6 +114,11 @@ export function Configuration() {
       key: "play_like_selector",
       label: "Like button (optional)",
       placeholder: 'button[aria-label="Like"]',
+    },
+    {
+      key: "play_favourite_selector",
+      label: "Favourite button (optional)",
+      placeholder: 'button[aria-label="Favourite"]',
     },
     {
       key: "play_follow_selector",

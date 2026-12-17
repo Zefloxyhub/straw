@@ -93,6 +93,7 @@ export interface Config {
   play_pause_selector: string;
   play_played_state_selector: string;
   play_like_selector: string;
+  play_favourite_selector: string;
   play_follow_selector: string;
   play_dwell_seconds: number;
 }

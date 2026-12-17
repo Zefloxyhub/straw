@@ -155,6 +155,7 @@ class ConfigOut(BaseModel):
     play_pause_selector: str
     play_played_state_selector: str
     play_like_selector: str
+    play_favourite_selector: str
     play_follow_selector: str
     play_dwell_seconds: int
 
@@ -174,6 +175,7 @@ class ConfigUpdate(BaseModel):
     play_pause_selector: str | None = None
     play_played_state_selector: str | None = None
     play_like_selector: str | None = None
+    play_favourite_selector: str | None = None
     play_follow_selector: str | None = None
     play_dwell_seconds: int | None = Field(default=None, ge=0)
 
